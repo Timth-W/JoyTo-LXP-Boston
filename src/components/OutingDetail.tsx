@@ -6,6 +6,7 @@ import { useI18n } from "@/i18n";
 import { cancellationOutcome } from "@/lib/pricing";
 import {
   activityById,
+  canShareMission,
   canManageSenior,
   canViewOwnedMission,
   companionOf,
@@ -22,6 +23,7 @@ import { useStore } from "@/lib/store";
 import type { StatusTone } from "@/lib/selectors";
 import type { PaymentStatus, User } from "@/lib/types";
 import { Icon } from "./Icon";
+import { ShareOutingButton } from "./ShareOutingButton";
 import { BackLink, Badge, Empty, Interests, PageHead, Person, Stars } from "./ui";
 
 const PAYMENT_TONE: Record<PaymentStatus, StatusTone> = { authorized: "info", captured: "ok", refunded: "neutral" };
@@ -122,6 +124,15 @@ export function OutingDetail({ missionId, viewer, backHref }: { missionId: strin
         <section className="card">
           <h2 style={{ fontSize: "1.2rem" }}>{t.outing.details}</h2>
           {m.note ? <p>“{m.note}”</p> : null}
+          {m.accommodations ? (
+            <div className="stack-sm">
+              <span className="label">{t.booking.accommodations}</span>
+              <p className="outing-accommodation-notes">{m.accommodations.notes}</p>
+              <small className="muted">
+                {m.accommodations.shareWithCompanion ? t.outing.accommodationsShared : t.outing.accommodationsPrivate}
+              </small>
+            </div>
+          ) : null}
           <div className="meta">
             {activity ? (
               <span>
@@ -146,6 +157,7 @@ export function OutingDetail({ missionId, viewer, backHref }: { missionId: strin
               </span>
             ) : null}
           </div>
+          {canShareMission(state, m) ? <ShareOutingButton outing={{ mission: m, activity }} /> : null}
         </section>
 
         <section className="card">

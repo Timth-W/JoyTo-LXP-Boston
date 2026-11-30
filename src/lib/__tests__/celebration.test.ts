@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { outingConfirmationAfter } from "../selectors";
+import { dictFor, makeFormatters } from "@/i18n";
+import { outingShareMessage } from "../outing-share";
+import { canShareMission, outingConfirmationAfter } from "../selectors";
 import { createSeed } from "../seed";
 
 function fixture() {
@@ -52,5 +54,31 @@ describe("outing confirmation feedback", () => {
     expect(outingConfirmationAfter(after, after, "create-mission", mission.id, { seniorId: mission.seniorId })).toBeNull();
     expect(outingConfirmationAfter(before, after, "create-mission", "missing", { seniorId: mission.seniorId })).toBeNull();
     expect(outingConfirmationAfter(before, after, "create-mission", mission.id, { seniorId: "someone-else" })).toBeNull();
+  });
+
+  it("includes the confirmed rendezvous in the share message and excludes private notes", () => {
+    const state = createSeed();
+    const activity = state.activities.find((item) => item.id === "a13")!;
+    const mission = {
+      ...state.missions[0],
+      start: "2026-12-09T15:45",
+      meetingPoint: "Library reception",
+      note: "Personal booking note",
+      accommodations: { notes: "Private accommodation", shareWithCompanion: false },
+    };
+    expect(canShareMission(state, mission)).toBe(false);
+    const confirmed = { ...mission, status: "confirmed" as const };
+    expect(canShareMission(state, confirmed)).toBe(true);
+    const t = dictFor("en");
+    const f = makeFormatters("en", t);
+    const standalone = outingShareMessage({ activity }, t, f);
+    expect(standalone).toContain(f.text(activity.title));
+    expect(standalone).toContain(f.date(activity.start));
+    expect(standalone).toContain(f.text(activity.place));
+    expect(standalone).not.toContain("Meeting point");
+    const accompanied = outingShareMessage({ mission: confirmed, activity }, t, f);
+    expect(accompanied).toContain(`Meeting point: Library reception · ${f.date(confirmed.start)}`);
+    expect(accompanied).not.toContain(mission.note);
+    expect(accompanied).not.toContain(mission.accommodations.notes);
   });
 });

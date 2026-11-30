@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Illustrated map of the neighbourhood (moodboard: map with coral pins).
+ * Schematic map of Paris with activity pins grouped by location.
  * Positions are stored in percent on each activity, so the map needs no external service.
  * Production: replace with a real map library (for example MapLibre) and coordinates.
  */
@@ -14,17 +14,17 @@ import { ActivityCard } from "./ActivityCard";
 import { CATEGORY_ICON, Icon } from "./Icon";
 
 const LABEL_POS: Record<SectorId, { x: number; y: number }> = {
-  gardens: { x: 24, y: 88 },
-  centre: { x: 56, y: 12 },
-  university: { x: 88, y: 6 },
-  station: { x: 84, y: 92 },
+  gardens: { x: 19, y: 62 },
+  centre: { x: 51, y: 45 },
+  university: { x: 54, y: 81 },
+  station: { x: 73, y: 16 },
 };
 
 const SECTOR_POS: Record<SectorId, { x: number; y: number }> = {
-  gardens: { x: 22, y: 50 },
-  centre: { x: 62, y: 33 },
-  station: { x: 82, y: 78 },
-  university: { x: 86, y: 14 },
+  gardens: { x: 17, y: 52 },
+  centre: { x: 50, y: 20 },
+  station: { x: 87, y: 51 },
+  university: { x: 46, y: 89 },
 };
 
 export function ActivityMap({
@@ -40,8 +40,16 @@ export function ActivityMap({
 }) {
   const { state } = useStore();
   const { t, f } = useI18n();
-  const [selected, setSelected] = useState<string | null>(activities[0]?.id ?? null);
-  const current = activities.find((a) => a.id === selected) ?? null;
+  const [selected, setSelected] = useState<string | null>(null);
+  const pins = new Map<string, Activity[]>();
+  for (const activity of activities) {
+    const key = `${activity.map.x}:${activity.map.y}`;
+    const group = pins.get(key);
+    if (group) group.push(activity);
+    else pins.set(key, [activity]);
+  }
+  const activePin = selected && pins.has(selected) ? selected : pins.keys().next().value;
+  const current = activePin ? (pins.get(activePin) ?? []) : [];
   const home = viewer ? SECTOR_POS[viewer.sector] : null;
 
   return (
@@ -54,7 +62,13 @@ export function ActivityMap({
           <path d="M54 6 Q66 2 76 8 Q78 18 68 22 Q56 20 54 6 Z" fill="#cfdccf" />
           <path d="M8 56 Q16 50 26 56 Q28 66 18 70 Q8 68 8 56 Z" fill="#d9e3d6" />
           {/* river */}
-          <path d="M-2 62 Q20 54 40 60 T78 56 T104 64" fill="none" stroke="#c7d6de" strokeWidth="5" strokeLinecap="round" />
+          <path
+            d="M-3 56 C22 57 30 40 43 36 S62 31 70 43 C78 52 86 55 103 58"
+            fill="none"
+            stroke="#c7d6de"
+            strokeWidth="5"
+            strokeLinecap="round"
+          />
           {/* roads */}
           <g stroke="#fbf8f2" strokeWidth="1.6" fill="none" strokeLinecap="round">
             <path d="M0 30 H100" />
@@ -84,26 +98,39 @@ export function ActivityMap({
             <Icon name="home" size={16} /> {activityHref ? viewer?.firstName : t.senior.you}
           </span>
         ) : null}
-        {activities.map((a) => {
-          const mine = viewer ? isRegistered(state, a.id, viewer.id) : false;
+        {Array.from(pins, ([key, group]) => {
+          const a = group[0];
+          const mine = viewer ? group.some((activity) => isRegistered(state, activity.id, viewer.id)) : false;
           return (
             <button
-              key={a.id}
+              key={key}
               type="button"
               className={`map-pin${mine ? " pin-mine" : ""}`}
               style={{ left: `${a.map.x}%`, top: `${a.map.y}%` }}
-              aria-pressed={selected === a.id}
-              aria-label={`${f.text(a.title)}, ${f.date(a.start)}`}
-              onClick={() => setSelected(a.id)}
+              aria-pressed={activePin === key}
+              aria-label={
+                group.length > 1 ? t.catalogue.mapActivitiesAt(group.length, f.text(a.place)) : `${f.text(a.title)}, ${f.date(a.start)}`
+              }
+              onClick={() => setSelected(key)}
             >
               <span className="pin-head">
-                <Icon name={CATEGORY_ICON[a.category]} size={18} />
+                {group.length > 1 ? (
+                  <span className="map-pin-count" aria-hidden="true">
+                    {group.length}
+                  </span>
+                ) : (
+                  <Icon name={CATEGORY_ICON[a.category]} size={18} />
+                )}
               </span>
             </button>
           );
         })}
       </div>
-      {current ? <ActivityCard activity={current} viewer={viewer} featured={featured} activityHref={activityHref} /> : null}
+      <div className="stack">
+        {current.map((activity) => (
+          <ActivityCard key={activity.id} activity={activity} viewer={viewer} featured={featured} activityHref={activityHref} />
+        ))}
+      </div>
     </div>
   );
 }

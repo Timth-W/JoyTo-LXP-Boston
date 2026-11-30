@@ -275,6 +275,7 @@ export interface NewMission {
   durationMin: number;
   sector: SectorId;
   meetingPoint: string;
+  accommodations?: Mission["accommodations"];
   via: "assistant" | "manual";
   autoAcceptVerifiedCompanion?: boolean;
 }

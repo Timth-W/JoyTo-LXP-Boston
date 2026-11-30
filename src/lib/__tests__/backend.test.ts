@@ -9,7 +9,7 @@ import { applyBackendAction, isBackendMutationAction } from "../backend-actions"
 import { appStateStore, createBackendStore, parseStatePayload } from "../backend";
 import { backendView, createSession, sessionActor, SESSION_COOKIE } from "../backend-session";
 import { toLocalIso } from "../format";
-import { createDecemberDemoActivities, createSeed } from "../seed";
+import { createSeed } from "../seed";
 import { missionById, missionForCompanion, userById } from "../selectors";
 import type { State } from "../types";
 
@@ -67,6 +67,8 @@ describe("server-side state store", () => {
     expect(parseStatePayload({ ...seed, version: 8 })).toEqual(seed);
     expect(parseStatePayload({ ...seed, version: 9 })).toEqual(seed);
     expect(parseStatePayload({ ...seed, version: 10 })).toEqual(seed);
+    expect(parseStatePayload({ ...seed, version: 11 })).toEqual(seed);
+    expect(parseStatePayload({ ...seed, version: 12 })).toEqual(seed);
     expect(() => parseStatePayload({ version: -1 })).toThrow(/unsupported version or shape/i);
   });
 
@@ -263,6 +265,7 @@ describe("server-side state store", () => {
       durationMin: 90,
       sector: "gardens",
       meetingPoint: "Test meeting point",
+      accommodations: { notes: "  Step-free meeting point  ", shareWithCompanion: true },
       via: "manual",
       autoAcceptVerifiedCompanion: false,
     };
@@ -290,6 +293,10 @@ describe("server-side state store", () => {
     const missionId = applyBackendAction(state, "create-mission", request, familyId) as string;
     const mission = missionById(state, missionId)!;
     const companion = userById(state, "u-lea")!;
+    const companionToken = createSession(state, companion.id, undefined);
+    const companionView = () => missionById(backendView(state, companionToken), missionId);
+    expect(companionView()).toBeDefined();
+    expect(companionView()).not.toHaveProperty("accommodations");
     expect(missionForCompanion(state, mission, companion.id)).toMatchObject({ seniorLastName: null, meetingPoint: null });
     applyBackendAction(state, "offer-help", { missionId, companionId: companion.id }, companion.id);
     const offer = state.offers.find((item) => item.missionId === missionId)!;
@@ -298,6 +305,10 @@ describe("server-side state store", () => {
       seniorLastName: "Martin",
       meetingPoint: request.meetingPoint,
     });
+    expect(companionView()?.accommodations).toEqual({ notes: "Step-free meeting point", shareWithCompanion: true });
+    mission.accommodations!.shareWithCompanion = false;
+    expect(companionView()).not.toHaveProperty("accommodations");
+    expect(missionById(backendView(state, token), missionId)?.accommodations?.notes).toBe("Step-free meeting point");
     applyBackendAction(state, "complete-mission", { missionId }, familyId);
     expect(() => applyBackendAction(state, "rate-mission", { missionId, rating: 5 }, unrelated.userId)).toThrow();
     applyBackendAction(state, "rate-mission", { missionId, rating: 5, review: "Great outing" }, familyId);
@@ -309,7 +320,8 @@ describe("server-side state store", () => {
 
   it("adds missing catalogue entries to a version 4 database and preserves existing records", () => {
     const seed = createSeed();
-    const [existing, ...missing] = createDecemberDemoActivities();
+    const existing = seed.activities.find((activity) => activity.id === "a11")!;
+    const missing = seed.activities.filter((activity) => ["a13", "a23"].includes(activity.id));
     const addedIds = new Set([existing.id, ...missing.map((activity) => activity.id)]);
     const oldActivities = seed.activities.filter((activity) => !addedIds.has(activity.id));
     const updated = { ...existing, capacity: 6 };
@@ -318,6 +330,29 @@ describe("server-side state store", () => {
     const migrated = parseStatePayload(JSON.stringify(legacy));
     expect(migrated).toEqual({ ...legacy, version: seed.version, activities: [...legacy.activities, ...missing] });
     expect(parseStatePayload(migrated)).toEqual(migrated);
+  });
+
+  it("localizes existing demo activities for Paris without changing booking logistics or custom activities", () => {
+    const seed = createSeed();
+    const paris = seed.activities.find((activity) => activity.id === "a3")!;
+    const activity = { ...paris, title: "Town park walk", place: "Town square", capacity: 9, priceCents: 600 };
+    const custom = { ...activity, id: "custom", title: "Sunday event" };
+    const legacy = {
+      ...seed,
+      version: 12,
+      activities: [...seed.activities.map((item) => (item.id === "a3" ? activity : item)), custom],
+    };
+
+    const migrated = parseStatePayload(legacy);
+    expect(migrated.activities.find((item) => item.id === "a3")).toEqual({ ...paris, capacity: 9, priceCents: 600 });
+    expect(migrated.activities.find((item) => item.id === "custom")).toEqual(custom);
+    expect(migrated.registrations).toEqual(legacy.registrations);
+    expect(migrated.missions).toEqual(legacy.missions);
+    expect(parseStatePayload(migrated)).toEqual(migrated);
+
+    const concert = seed.activities.find(({ id }) => id === "a13")!;
+    const temporary = { ...concert, title: "Acoustic concert in the Latin Quarter", demo: true };
+    expect(parseStatePayload({ ...seed, version: 13, activities: [temporary] }).activities[0]).toEqual(concert);
   });
 
   it("adds admission prices to version 5 activities while preserving existing records", () => {

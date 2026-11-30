@@ -56,7 +56,6 @@ export const activityById = (s: State, id: string | null | undefined): Activity 
 export const isPastAt = (iso: string, now: Date) => toDate(iso).getTime() < now.getTime();
 export const isPast = (s: State, iso: string) => isPastAt(iso, toDate(s.now));
 export const isActivityPast = (iso: string) => isPastAt(iso, new Date());
-
 export type ActivityPriceFilter = "all" | "free" | "paid";
 
 /** The catalogue includes all future activities, including full and already joined activities. */
@@ -123,6 +122,8 @@ export const giftMinutesLeft = (s: State, seniorId: string) =>
 export const canViewOwnedMission = (s: State, m: Mission, viewerId: string) =>
   [m.seniorId, m.payerId, m.bookedById].includes(viewerId) || isLinked(s, m.seniorId, viewerId);
 
+export const canShareMission = (s: State, mission: Mission) => mission.status === "confirmed" && !isPast(s, mission.start);
+
 export const defaultAutoAcceptVerifiedCompanion = (role: Role | undefined) => role === "family";
 
 export function visitReportFor(s: State, m: Mission, viewer: User | undefined) {
@@ -183,8 +184,10 @@ export function missionForCompanion(s: State, m: MissionView, companionId: strin
   const senior = userById(s, m.seniorId);
   const st = companionStatus(s, m, companionId);
   const unlocked = st === "confirmed" || st === "done";
+  const { accommodations, ...mission } = m;
   return {
-    ...m,
+    ...mission,
+    ...(unlocked && accommodations?.shareWithCompanion ? { accommodations } : {}),
     visitReport: visitReportFor(s, m, userById(s, companionId)),
     seniorFirstName: senior?.firstName ?? "",
     seniorInterests: senior?.interests ?? [],

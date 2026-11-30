@@ -3,9 +3,10 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useI18n } from "@/i18n";
-import { activityById, missionById, userById, type OutingConfirmation } from "@/lib/selectors";
+import { activityById, canShareMission, isPast, missionById, userById, type OutingConfirmation } from "@/lib/selectors";
 import { useStore } from "@/lib/store";
 import { Icon } from "./Icon";
+import { ShareOutingButton } from "./ShareOutingButton";
 
 export function OutingCelebration() {
   const { outingConfirmation } = useStore();
@@ -121,6 +122,11 @@ function Celebration({ confirmation }: { confirmation: OutingConfirmation }) {
         </div>
       </div>
       <div className="celebration-actions">
+        {confirmation.kind === "activity" && activity && !isPast(state, activity.start) ? (
+          <ShareOutingButton outing={{ activity }} block />
+        ) : request && canShareMission(state, request) ? (
+          <ShareOutingButton outing={{ mission: request, activity }} block />
+        ) : null}
         <button type="button" className="btn btn-block" onClick={openOutings} autoFocus>
           {familyRegistration ? t.family.viewActivity : me?.role === "family" ? t.celebration.viewRequest : t.celebration.viewOutings}
           <Icon name="arrowRight" size={20} />

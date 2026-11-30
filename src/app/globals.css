@@ -2538,9 +2538,14 @@ select.input {
   box-shadow: 0 4px 10px rgba(122, 52, 30, 0.35);
   border: 3px solid #fff;
 }
-.map-pin .pin-head .icon {
+.map-pin .pin-head .icon,
+.map-pin-count {
   transform: rotate(45deg);
   color: #fff;
+}
+.map-pin-count {
+  font-weight: 850;
+  line-height: 1;
 }
 .map-pin[aria-pressed="true"] .pin-head {
   background: var(--navy);
@@ -3801,10 +3806,7 @@ select.input {
     width: auto;
     max-width: 410px;
     margin-inline-start: auto;
-    max-height: min(
-      28rem,
-      calc(100dvh - var(--header-h) - var(--tabbar-offset) - env(safe-area-inset-top, 0px) - 24px)
-    );
+    max-height: min(28rem, calc(100dvh - var(--header-h) - var(--tabbar-offset) - env(safe-area-inset-top, 0px) - 24px));
   }
 }
 
@@ -4289,6 +4291,11 @@ select.input {
 }
 
 /* A saved outing blooms into the agenda. Native dialog keeps focus inside. */
+.outing-accommodation-notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .outing-celebration {
   width: min(520px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);

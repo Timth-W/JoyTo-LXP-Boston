@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ActivityRegistration } from "@/components/ActivityRegistration";
 import { CategoryLabel } from "@/components/MobileUI";
 import { CATEGORY_ICON, Icon } from "@/components/Icon";
+import { ShareOutingButton } from "@/components/ShareOutingButton";
 import { BackLink, Empty, Person } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { activityById, attendees, isPast, isRegistered } from "@/lib/selectors";
@@ -96,6 +97,7 @@ export function ActivityDetail({
             </div>
           </dl>
           <ActivityRegistration activity={a} viewer={senior} onBehalf={family} detail />
+          {mine && !past ? <ShareOutingButton outing={{ activity: a }} /> : null}
         </section>
 
         {!past ? (

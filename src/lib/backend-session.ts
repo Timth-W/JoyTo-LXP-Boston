@@ -137,6 +137,9 @@ function ownedMissionView(state: State, mission: Mission, viewer: User): Mission
     payerId: mission.payerId,
     note: mission.note,
     meetingPoint: mission.meetingPoint,
+    ...(mission.accommodations && [mission.bookedById, mission.seniorId].includes(viewer.id)
+      ? { accommodations: mission.accommodations }
+      : {}),
     via: mission.via,
     createdAt: mission.createdAt,
     cancelReason: mission.cancelReason,
@@ -159,6 +162,7 @@ function companionMissionView(state: State, mission: Mission, viewer: User): Mis
     via: "manual",
     createdAt: "",
     meetingPoint: details.meetingPoint ?? "",
+    ...(details.accommodations ? { accommodations: details.accommodations } : {}),
     seniorLastName: details.seniorLastName ?? undefined,
     visitReport: details.visitReport,
     rating: details.unlocked ? mission.rating : undefined,

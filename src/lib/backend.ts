@@ -2,8 +2,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import mysql from "mysql2/promise";
 import { STATE_VERSION } from "./constants";
-import { createDecemberDemoActivities, createSeed } from "./seed";
-import type { State } from "./types";
+import { createSeed } from "./seed";
+import type { Activity, State } from "./types";
 
 export interface BackendStore {
   load: () => Promise<State>;
@@ -15,7 +15,7 @@ function normalizeState(raw: unknown): State {
   if (!raw || typeof raw !== "object") throw new Error("MySQL app_state payload is invalid.");
   const state = raw as State;
   if (
-    ![3, 4, 5, 6, 7, 8, 9, 10, STATE_VERSION].includes(state.version) ||
+    ![3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, STATE_VERSION].includes(state.version) ||
     !Array.isArray(state.users) ||
     !Array.isArray(state.activities) ||
     !Array.isArray(state.registrations) ||
@@ -25,14 +25,33 @@ function normalizeState(raw: unknown): State {
   }
   if (state.version === STATE_VERSION) return state;
   const demo = createSeed().activities;
-  const demoPrices = new Map(demo.map((activity) => [activity.id, activity.priceCents]));
-  const activities = state.activities.map((activity) => ({
-    ...activity,
-    priceCents: activity.priceCents ?? demoPrices.get(activity.id) ?? 0,
-  }));
+  const demoById = new Map(demo.map((activity) => [activity.id, activity]));
+  const stored = state.activities as (Activity & { demo?: true; paris?: unknown })[];
+  const imported = new Set(stored.filter((a) => a.paris).map((a) => a.id));
+  const activities = stored
+    .filter((a) => !imported.has(a.id))
+    .map(({ demo: retitled, ...activity }) => {
+      const seed = demoById.get(activity.id);
+      const priceCents = activity.priceCents ?? seed?.priceCents ?? 0;
+      if (!seed) return { ...activity, priceCents };
+      const { title, description, place, sector, organizer, map } = seed;
+      return {
+        ...activity,
+        ...(retitled ? { title, description, organizer } : activity.id === "a3" ? { title } : {}),
+        place,
+        sector,
+        map,
+        priceCents,
+      };
+    });
   const existingIds = new Set(activities.map((activity) => activity.id));
-  activities.push(...createDecemberDemoActivities().filter((activity) => !existingIds.has(activity.id)));
-  return { ...state, version: STATE_VERSION, activities };
+  activities.push(...demo.filter((activity) => !existingIds.has(activity.id)));
+  return {
+    ...state,
+    version: STATE_VERSION,
+    activities,
+    missions: state.missions.map((m) => (m.activityId && imported.has(m.activityId) ? { ...m, activityId: null } : m)),
+  };
 }
 
 export function parseStatePayload(payload: unknown): State {

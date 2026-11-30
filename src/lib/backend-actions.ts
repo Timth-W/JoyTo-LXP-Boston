@@ -28,7 +28,14 @@ import {
   updateSeniorHealth,
   withdrawOffer,
 } from "./actions";
-import { CATEGORY_IDS, DAY_KEYS, HEALTH_RESTRICTIONS_MAX_LENGTH, RELATION_IDS, SECTOR_IDS } from "./constants";
+import {
+  CATEGORY_IDS,
+  DAY_KEYS,
+  HEALTH_RESTRICTIONS_MAX_LENGTH,
+  OUTING_ACCOMMODATIONS_MAX_LENGTH,
+  RELATION_IDS,
+  SECTOR_IDS,
+} from "./constants";
 import { createSeed } from "./seed";
 import type { BackendMutationAction, BackendMutationPayloads } from "./backend-contract";
 import type { Category, Relation, SectorId, Slot, State } from "./types";
@@ -54,6 +61,13 @@ const profilePatch = z
     companionSectors: z.array(sector).optional(),
   })
   .strict();
+const missionAccommodations = z
+  .object({
+    notes: z.string().trim().max(OUTING_ACCOMMODATIONS_MAX_LENGTH),
+    shareWithCompanion: z.boolean(),
+  })
+  .strict()
+  .optional();
 
 const ACTIONS: Record<BackendMutationAction, true> = {
   login: true,
@@ -163,6 +177,7 @@ export function applyBackendAction(
       if (!payersFor(state, request.seniorId).some((payer) => payer.id === request.payerId)) {
         throw new Error("This payer is unavailable for the outing.");
       }
+      const accommodations = missionAccommodations.parse(input.accommodations);
       return createMission(state, {
         seniorId: request.seniorId,
         bookedById: actorId,
@@ -174,6 +189,7 @@ export function applyBackendAction(
         durationMin: request.durationMin,
         sector: request.sector,
         meetingPoint: request.meetingPoint,
+        ...(accommodations?.notes ? { accommodations } : {}),
         via: request.via,
         autoAcceptVerifiedCompanion: typeof input.autoAcceptVerifiedCompanion === "boolean" ? input.autoAcceptVerifiedCompanion : undefined,
       });

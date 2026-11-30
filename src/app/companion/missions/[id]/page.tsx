@@ -83,6 +83,12 @@ export default function CompanionMissionPage() {
               <p>“{m.note}”</p>
             </div>
           ) : null}
+          {v.accommodations ? (
+            <div className="stack-sm">
+              <span className="label">{t.booking.accommodations}</span>
+              <p className="outing-accommodation-notes">{v.accommodations.notes}</p>
+            </div>
+          ) : null}
           {activity ? (
             <div className="meta">
               <span>

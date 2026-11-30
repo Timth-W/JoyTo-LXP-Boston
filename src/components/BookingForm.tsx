@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n";
-import { OUTING_TYPE_IDS, PRICING, SECTOR_IDS } from "@/lib/constants";
+import { OUTING_ACCOMMODATIONS_MAX_LENGTH, OUTING_TYPE_IDS, PRICING, SECTOR_IDS } from "@/lib/constants";
 import { addMinutes } from "@/lib/format";
 import { splitPayment } from "@/lib/pricing";
 import { defaultAutoAcceptVerifiedCompanion, giftMinutesLeft, isActivityPast, isPast, userById } from "@/lib/selectors";
@@ -46,6 +46,8 @@ export function BookingForm({
   const [sector, setSector] = useState<SectorId>(initialActivity?.sector ?? senior.sector);
   const [meetingPoint, setMeetingPoint] = useState("");
   const [note, setNote] = useState(initial?.note ?? "");
+  const [accommodationNotes, setAccommodationNotes] = useState("");
+  const [shareAccommodations, setShareAccommodations] = useState(false);
   const [autoAccept, setAutoAccept] = useState(() => defaultAutoAcceptVerifiedCompanion(booker.role));
   const [payerId, setPayerId] = useState(payers.some((p) => p.id === booker.id) ? booker.id : (payers[0]?.id ?? booker.id));
   const [errors, setErrors] = useState<Errors>({});
@@ -81,6 +83,7 @@ export function BookingForm({
     }
     setPending(true);
     try {
+      const notes = accommodationNotes.trim();
       const id = await mutate("create-mission", {
         seniorId: senior.id,
         bookedById: booker.id,
@@ -92,6 +95,7 @@ export function BookingForm({
         durationMin,
         sector,
         meetingPoint: meetingPoint.trim(),
+        accommodations: notes ? { notes, shareWithCompanion: shareAccommodations } : undefined,
         via,
         autoAcceptVerifiedCompanion: autoAccept,
       });
@@ -237,6 +241,33 @@ export function BookingForm({
         </details>
       </div>
 
+      <section className="card" aria-labelledby="bk-accommodations-title">
+        <h2 id="bk-accommodations-title">{t.booking.accommodations}</h2>
+        <div className="field">
+          <label htmlFor="bk-accommodations">
+            {t.booking.accommodationNotes} <span className="muted small">({t.common.optional})</span>
+          </label>
+          <textarea
+            id="bk-accommodations"
+            className="input"
+            rows={3}
+            maxLength={OUTING_ACCOMMODATIONS_MAX_LENGTH}
+            value={accommodationNotes}
+            placeholder={t.booking.accommodationExample}
+            onChange={(event) => setAccommodationNotes(event.target.value)}
+          />
+        </div>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={shareAccommodations}
+            disabled={!accommodationNotes.trim()}
+            onChange={(event) => setShareAccommodations(event.target.checked)}
+          />
+          {t.booking.shareAccommodations}
+        </label>
+      </section>
+
       {payers.length > 1 ? (
         <fieldset className="field">
           <legend>{t.booking.whoPays}</legend>
@@ -278,7 +309,9 @@ export function BookingForm({
           <span>{f.money(price.cardCents)}</span>
         </div>
         {activity && activity.priceCents > 0 ? <p className="small">{f.activityFee(activity.priceCents)}</p> : null}
-        <p className="muted small">{t.booking.priceNote} {t.booking.cancellationPolicy}</p>
+        <p className="muted small">
+          {t.booking.priceNote} {t.booking.cancellationPolicy}
+        </p>
       </div>
 
       <div className="row">

@@ -104,6 +104,7 @@ export interface Mission {
   sector: SectorId;
   /** Private: visible to the companion only once the outing is confirmed. */
   meetingPoint: string;
+  accommodations?: { notes: string; shareWithCompanion: boolean };
   status: MissionStatus;
   via: "assistant" | "manual";
   cancelReason?: string;

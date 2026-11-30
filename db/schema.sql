@@ -99,6 +99,8 @@ create table missions (
   duration_min   int not null check (duration_min between 60 and 240),
   sector         sector_id not null,
   meeting_point  text not null,                         -- private: see policy below
+  accommodation_notes varchar(300),
+  share_accommodations_with_companion boolean not null default false,
   status         mission_status not null default 'open',
   via            booking_source not null default 'manual',
   cancel_reason  text,
@@ -188,7 +190,9 @@ select
   p.first_name as senior_first_name,
   p.interests  as senior_interests,
   case when o.status = 'accepted' then p.last_name     end as senior_last_name,
-  case when o.status = 'accepted' then m.meeting_point end as meeting_point
+  case when o.status = 'accepted' then m.meeting_point end as meeting_point,
+  case when o.status = 'accepted' and m.status in ('confirmed', 'done') and m.share_accommodations_with_companion
+    then m.accommodation_notes end as accommodation_notes
 from missions m
 join profiles p on p.id = m.senior_id
 left join offers o on o.mission_id = m.id and o.companion_id = auth.uid();  -- auth.uid(): Supabase
