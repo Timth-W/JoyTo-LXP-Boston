@@ -1,4 +1,4 @@
-import type { AuthError, NewMission, ProfilePatch, SignUpInput } from "./actions";
+import type { AuthError, ManagedSeniorInput, NewMission, ProfilePatch, SignUpInput } from "./actions";
 import type { Relation } from "./types";
 
 export interface BackendMutationPayloads {
@@ -8,8 +8,13 @@ export interface BackendMutationPayloads {
   logout: Record<string, never>;
   "reset-demo": Record<string, never>;
   "link-by-code": { familyId: string; code: string; relation: Relation };
+  "add-managed-senior": ManagedSeniorInput;
   "unlink-family": { linkId: string; byUserId: string };
   "regenerate-invite-code": { seniorId: string };
+  "set-family-senior-access": { linkId: string; granted: boolean };
+  "create-senior-access-invite": Record<string, never>;
+  "enter-senior-account": { seniorId: string; accessCode?: string };
+  "leave-senior-account": Record<string, never>;
   register: { activityId: string; seniorId: string; via: "assistant" | "catalogue" };
   unregister: { activityId: string; seniorId: string };
   "create-mission": NewMission;
@@ -24,18 +29,25 @@ export interface BackendMutationPayloads {
   "rate-mission": { missionId: string; rating: number; review: string };
   "buy-gift-card": { buyerId: string; seniorId: string };
   "update-profile": { userId: string; patch: ProfilePatch };
+  "update-senior-health": { restrictions: string };
   "mark-all-read": { userId: string };
   "mark-read": { id: string };
 }
 
 export type BackendMutationAction = keyof BackendMutationPayloads;
 
-export type BackendMutationResult<Action extends BackendMutationAction> = Action extends "login"
-  ? ReturnType<typeof import("./actions").login>
-  : Action extends "signup"
-    ? ReturnType<typeof import("./actions").signUp>
-    : Action extends "create-mission"
-      ? string
-      : Action extends "link-by-code"
-        ? AuthError | { seniorId: string }
-        : void;
+export type SeniorAccountEntryResult = "entered" | "accessRequired" | "invalidCode";
+
+export type BackendMutationResult<Action extends BackendMutationAction> = Action extends "enter-senior-account"
+  ? SeniorAccountEntryResult
+  : Action extends "login"
+    ? ReturnType<typeof import("./actions").login>
+    : Action extends "signup"
+      ? ReturnType<typeof import("./actions").signUp>
+      : Action extends "create-mission" | "create-senior-access-invite"
+        ? string
+        : Action extends "link-by-code"
+          ? AuthError | { seniorId: string }
+          : Action extends "add-managed-senior"
+            ? { seniorId: string }
+            : void;

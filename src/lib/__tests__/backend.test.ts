@@ -7,10 +7,10 @@ import { GET, POST } from "../../app/api/backend/route";
 import { signUp } from "../actions";
 import { applyBackendAction, isBackendMutationAction } from "../backend-actions";
 import { appStateStore, createBackendStore, parseStatePayload } from "../backend";
-import { createSession, SESSION_COOKIE } from "../backend-session";
+import { backendView, createSession, sessionActor, SESSION_COOKIE } from "../backend-session";
 import { toLocalIso } from "../format";
 import { createDecemberDemoActivities, createSeed } from "../seed";
-import { missionById, missionForCompanion } from "../selectors";
+import { missionById, missionForCompanion, userById } from "../selectors";
 import type { State } from "../types";
 
 const files: string[] = [];
@@ -63,7 +63,248 @@ describe("server-side state store", () => {
     expect(parseStatePayload(seed)).toEqual(seed);
     expect(parseStatePayload(JSON.stringify(seed))).toEqual(seed);
     expect(parseStatePayload({ ...seed, version: 3 })).toEqual(seed);
+    expect(parseStatePayload({ ...seed, version: 7 })).toEqual(seed);
+    expect(parseStatePayload({ ...seed, version: 8 })).toEqual(seed);
+    expect(parseStatePayload({ ...seed, version: 9 })).toEqual(seed);
+    expect(parseStatePayload({ ...seed, version: 10 })).toEqual(seed);
     expect(() => parseStatePayload({ version: -1 })).toThrow(/unsupported version or shape/i);
+  });
+
+  it("keeps senior health notes private and allows the senior to edit and clear them", async () => {
+    const state = createSeed();
+    const senior = createSession(state, "u-marie", undefined);
+    const family = createSession(state, "u-sophie", undefined);
+    const companion = createSession(state, "u-lea", undefined);
+    const delegated = createSession(state, "u-sophie", undefined);
+    const link = state.links.find((item) => item.seniorId === "u-marie" && item.familyId === "u-sophie")!;
+    link.seniorAccessGranted = true;
+    state.sessions!.at(-1)!.actingSeniorId = "u-marie";
+    const transact = vi.spyOn(appStateStore, "transact").mockImplementation(async (mutator) => ({ result: mutator(state), state }));
+    const post = (token: string, restrictions: string) =>
+      POST(
+        new NextRequest("http://localhost/api/backend", {
+          method: "POST",
+          headers: { cookie: `${SESSION_COOKIE}=${token}` },
+          body: JSON.stringify({ action: "update-senior-health", payload: { restrictions } }),
+        }),
+      );
+    const healthFromView = (token: string | undefined) => userById(backendView(state, token), "u-marie");
+
+    try {
+      expect((await post(senior, "  Step-free access  ")).ok).toBe(true);
+      expect(healthFromView(senior)?.healthRestrictions).toBe("Step-free access");
+      expect(healthFromView(family)).toBeDefined();
+      expect(healthFromView(family)).not.toHaveProperty("healthRestrictions");
+      expect(healthFromView(delegated)).not.toHaveProperty("healthRestrictions");
+      expect(JSON.stringify(backendView(state, companion))).not.toContain("Step-free access");
+      expect(JSON.stringify(backendView(state, undefined))).not.toContain("Step-free access");
+      expect((await post(family, "Changed")).ok).toBe(false);
+      expect((await post(delegated, "Changed")).ok).toBe(false);
+      expect((await post(senior, "x".repeat(501))).ok).toBe(false);
+      expect(healthFromView(senior)?.healthRestrictions).toBe("Step-free access");
+      expect((await post(senior, " ")).ok).toBe(true);
+      expect(healthFromView(senior)).not.toHaveProperty("healthRestrictions");
+    } finally {
+      transact.mockRestore();
+    }
+  });
+
+  it("redeems account access codes when linking or signing up, and consumes them once", () => {
+    const state = createSeed();
+    const familyId = "u-sophie";
+    const seniorId = "u-jeanne";
+    const generate = () => applyBackendAction(state, "create-senior-access-invite", {}, seniorId) as string;
+    const link = (code: string) => applyBackendAction(state, "link-by-code", { familyId, code, relation: "daughter" }, familyId);
+    const accessGranted = (id: string) =>
+      state.links.find((item) => item.seniorId === seniorId && item.familyId === id)?.seniorAccessGranted;
+    expect(link("JOY-3307")).toEqual({ seniorId });
+    expect(accessGranted(familyId)).toBeUndefined();
+
+    const initial = generate();
+    const active = generate();
+    const storedInvite = userById(state, seniorId)!.seniorAccessInvite!;
+    expect(storedInvite.codeHash).not.toBe(active);
+    expect(backendView(state, createSession(state, seniorId, undefined)).users.find((user) => user.id === seniorId)).not.toHaveProperty(
+      "seniorAccessInvite",
+    );
+    expect(link(initial)).toBe("code");
+    expect(link(active.toLowerCase())).toEqual({ seniorId });
+    expect(accessGranted(familyId)).toBe(true);
+    expect(link(active)).toBe("code");
+
+    const expired = generate();
+    userById(state, seniorId)!.seniorAccessInvite!.expiresAt = Date.now() - 1;
+    expect(link(expired)).toBe("code");
+    const newCode = generate();
+    const signup = applyBackendAction(state, "signup", {
+      role: "family",
+      email: "new-family@example.test",
+      firstName: "New",
+      lastName: "Family",
+      passwordHash: "test",
+      sector: "centre",
+      interests: [],
+      inviteCode: newCode,
+      relation: "son",
+    }) as { ok: boolean; userId: string };
+    expect(signup.ok).toBe(true);
+    expect(accessGranted(signup.userId)).toBe(true);
+    expect(link(newCode)).toBe("code");
+  });
+
+  it("switches to an authorized senior and returns to the original family session", async () => {
+    const state = createSeed();
+    const family = createSession(state, "u-sophie", undefined);
+    const senior = createSession(state, "u-marie", undefined);
+    const link = state.links.find((candidate) => candidate.familyId === "u-sophie" && candidate.seniorId === "u-marie")!;
+    const load = vi.spyOn(appStateStore, "load").mockResolvedValue(state);
+    const transact = vi.spyOn(appStateStore, "transact").mockImplementation(async (mutator) => ({ result: mutator(state), state }));
+    const url = "http://localhost/api/backend";
+    const post = (token: string, action: string, payload: object, actorId?: string) =>
+      POST(
+        new NextRequest(url, {
+          method: "POST",
+          headers: { cookie: `${SESSION_COOKIE}=${token}` },
+          body: JSON.stringify({ action, payload, actorId }),
+        }),
+      );
+    const view = async (token: string) =>
+      (await (await GET(new NextRequest(url, { headers: { cookie: `${SESSION_COOKIE}=${token}` } }))).json()).state as State;
+    const cookie = (response: Response) => response.headers.get("set-cookie")!.match(/joyto_session=([a-f0-9]{64})/)![1];
+
+    try {
+      const needsAccess = await post(family, "enter-senior-account", { seniorId: "u-marie" });
+      expect(await needsAccess.json()).toMatchObject({ result: "accessRequired", state: { currentUserId: "u-sophie" } });
+      expect(needsAccess.headers.get("set-cookie")).toBeNull();
+      const sharedCode = await post(family, "enter-senior-account", { seniorId: "u-marie", accessCode: "JOY-4821" });
+      expect(await sharedCode.json()).toMatchObject({ result: "invalidCode" });
+      expect((await post(family, "set-family-senior-access", { linkId: link.id, granted: true })).ok).toBe(false);
+      expect((await post(senior, "set-family-senior-access", { linkId: link.id, granted: true })).ok).toBe(true);
+      expect((await post(family, "enter-senior-account", { seniorId: "u-jeanne" })).ok).toBe(false);
+
+      const delegated = cookie(await post(family, "enter-senior-account", { seniorId: "u-marie" }));
+      expect(await view(delegated)).toMatchObject({ currentUserId: "u-marie", delegatedSenior: true });
+      expect((await view(family)).currentUserId).toBeNull();
+      expect(await view(senior)).not.toHaveProperty("delegatedSenior");
+      expect((await post(delegated, "regenerate-invite-code", { seniorId: "u-marie" })).ok).toBe(false);
+      expect((await post(delegated, "create-senior-access-invite", {})).ok).toBe(false);
+      expect((await post(delegated, "unlink-family", { linkId: link.id, byUserId: "u-marie" })).ok).toBe(false);
+      expect((await post(delegated, "set-family-senior-access", { linkId: link.id, granted: false })).ok).toBe(false);
+
+      const returned = cookie(await post(delegated, "leave-senior-account", {}));
+      expect((await view(returned)).currentUserId).toBe("u-sophie");
+      expect((await view(delegated)).currentUserId).toBeNull();
+      const second = cookie(await post(returned, "enter-senior-account", { seniorId: "u-marie" }));
+      expect((await post(senior, "set-family-senior-access", { linkId: link.id, granted: false })).ok).toBe(true);
+      expect(await view(second)).toMatchObject({ currentUserId: "u-sophie" });
+      expect((await post(second, "mark-all-read", { userId: "u-sophie" }, "u-marie")).ok).toBe(false);
+      expect(await (await post(second, "enter-senior-account", { seniorId: "u-marie" })).json()).toMatchObject({
+        result: "accessRequired",
+      });
+
+      const otherSenior = createSession(state, "u-jeanne", undefined);
+      const { result: wrongCode } = await (await post(otherSenior, "create-senior-access-invite", {})).json();
+      const wrongAccount = await post(second, "enter-senior-account", { seniorId: "u-marie", accessCode: wrongCode });
+      expect(await wrongAccount.json()).toMatchObject({ result: "invalidCode" });
+      expect(userById(state, "u-jeanne")?.seniorAccessInvite).toBeDefined();
+
+      const { result: accessCode } = await (await post(senior, "create-senior-access-invite", {})).json();
+      const usedCode = await post(second, "enter-senior-account", { seniorId: "u-marie", accessCode });
+      const enteredWithCode = cookie(usedCode);
+      expect(await usedCode.json()).toMatchObject({ result: "entered", state: { currentUserId: "u-marie", delegatedSenior: true } });
+      expect(userById(state, "u-marie")?.seniorAccessInvite).toBeUndefined();
+      const familyAfterCode = cookie(await post(enteredWithCode, "leave-senior-account", {}));
+
+      const created = await post(familyAfterCode, "add-managed-senior", {
+        firstName: "Claire",
+        lastName: "Martin",
+        sector: "gardens",
+        relation: "son",
+      });
+      const { seniorId } = (await created.json()).result;
+      const managed = cookie(await post(familyAfterCode, "enter-senior-account", { seniorId }));
+      expect(await view(managed)).toMatchObject({ currentUserId: seniorId, delegatedSenior: true });
+      expect((await post(managed, "update-profile", { userId: seniorId, patch: { bio: "Music" } })).ok).toBe(true);
+      expect((await post(managed, "update-senior-health", { restrictions: "Seating breaks" })).ok).toBe(true);
+      expect(userById(await view(managed), seniorId)?.healthRestrictions).toBe("Seating breaks");
+    } finally {
+      load.mockRestore();
+      transact.mockRestore();
+    }
+  });
+
+  it("lets a family manage an outing and registrations for a senior without an account", () => {
+    const state = createSeed();
+    const familyId = "u-sophie";
+    const input = { firstName: " Claire ", lastName: "Martin", sector: "gardens", relation: "son" };
+    expect(() => applyBackendAction(state, "add-managed-senior", input, "u-marie")).toThrow();
+    expect(() => applyBackendAction(state, "add-managed-senior", { ...input, sector: "invalid" }, familyId)).toThrow();
+    const { seniorId } = applyBackendAction(state, "add-managed-senior", input, familyId) as { seniorId: string };
+    const token = createSession(state, familyId, undefined);
+    const profile = userById(state, seniorId);
+    expect(profile).toMatchObject({ role: "senior", managed: true, firstName: "Claire" });
+    expect(profile).not.toHaveProperty("email");
+    expect(profile).not.toHaveProperty("passwordHash");
+    expect(profile).not.toHaveProperty("inviteCode");
+    expect(sessionActor(state, createSession(state, seniorId, undefined))).toBeUndefined();
+    expect(applyBackendAction(state, "login", { email: "", passwordHash: "" })).toEqual({ ok: false, error: "credentials" });
+    expect(backendView(state, token).currentUserId).toBe(familyId);
+
+    const patch = { userId: seniorId, patch: { bio: "Walks and music", interests: ["walk", "music"] } };
+    const enrollment = { seniorId, activityId: "a13", via: "catalogue" };
+    const request = {
+      seniorId,
+      bookedById: familyId,
+      payerId: familyId,
+      activityId: null,
+      type: "walk",
+      note: "",
+      start: "2026-12-09T15:00",
+      durationMin: 90,
+      sector: "gardens",
+      meetingPoint: "Test meeting point",
+      via: "manual",
+      autoAcceptVerifiedCompanion: false,
+    };
+    const unrelated = applyBackendAction(state, "signup", {
+      role: "family",
+      email: "unrelated@example.test",
+      passwordHash: "test",
+      firstName: "Other",
+      lastName: "Family",
+      sector: "centre",
+      interests: [],
+    }) as { userId: string };
+    expect(() => applyBackendAction(state, "update-profile", patch, unrelated.userId)).toThrow();
+    expect(() => applyBackendAction(state, "register", enrollment, unrelated.userId)).toThrow();
+    expect(() => applyBackendAction(state, "create-mission", { ...request, bookedById: unrelated.userId }, unrelated.userId)).toThrow();
+    expect(() => applyBackendAction(state, "create-mission", { ...request, payerId: seniorId }, familyId)).toThrow();
+
+    applyBackendAction(state, "update-profile", patch, familyId);
+    applyBackendAction(state, "register", enrollment, familyId);
+    expect(backendView(state, token).users.find((user) => user.id === seniorId)).toMatchObject({ managed: true, ...patch.patch });
+    expect(backendView(state, token).registrations).toContainEqual(expect.objectContaining(enrollment));
+    applyBackendAction(state, "unregister", enrollment, familyId);
+    expect(backendView(state, token).registrations).not.toContainEqual(expect.objectContaining(enrollment));
+
+    const missionId = applyBackendAction(state, "create-mission", request, familyId) as string;
+    const mission = missionById(state, missionId)!;
+    const companion = userById(state, "u-lea")!;
+    expect(missionForCompanion(state, mission, companion.id)).toMatchObject({ seniorLastName: null, meetingPoint: null });
+    applyBackendAction(state, "offer-help", { missionId, companionId: companion.id }, companion.id);
+    const offer = state.offers.find((item) => item.missionId === missionId)!;
+    applyBackendAction(state, "accept-offer", { offerId: offer.id }, familyId);
+    expect(missionForCompanion(state, mission, companion.id)).toMatchObject({
+      seniorLastName: "Martin",
+      meetingPoint: request.meetingPoint,
+    });
+    applyBackendAction(state, "complete-mission", { missionId }, familyId);
+    expect(() => applyBackendAction(state, "rate-mission", { missionId, rating: 5 }, unrelated.userId)).toThrow();
+    applyBackendAction(state, "rate-mission", { missionId, rating: 5, review: "Great outing" }, familyId);
+    expect(backendView(state, token).missions).toContainEqual(expect.objectContaining({ id: missionId, status: "done", rating: 5 }));
+    expect(backendView(state, token).payments).toContainEqual(
+      expect.objectContaining({ missionId, payerId: familyId, status: "captured" }),
+    );
   });
 
   it("adds missing catalogue entries to a version 4 database and preserves existing records", () => {

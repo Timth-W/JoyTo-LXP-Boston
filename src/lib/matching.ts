@@ -98,7 +98,7 @@ export function rankActivities(s: State, senior: User, intent?: Intent, limit = 
   return rankEligibleActivities(s, senior, list, limit);
 }
 
-export function rankActivitySearch(s: State, senior: User, search: ActivitySearch, limit: number, excludedIds: readonly string[] = []) {
+export function rankActivitySearch(s: State, senior: User, search: ActivitySearch, limit = Infinity, excludedIds: readonly string[] = []) {
   const list = eligibleActivities(s, senior).filter((activity) => {
     const title = typeof activity.title === "string" ? activity.title : `${activity.title.en} ${activity.title.fr}`;
     const description =

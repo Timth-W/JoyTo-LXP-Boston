@@ -15,7 +15,7 @@ function normalizeState(raw: unknown): State {
   if (!raw || typeof raw !== "object") throw new Error("MySQL app_state payload is invalid.");
   const state = raw as State;
   if (
-    ![3, 4, 5, 6, STATE_VERSION].includes(state.version) ||
+    ![3, 4, 5, 6, 7, 8, 9, 10, STATE_VERSION].includes(state.version) ||
     !Array.isArray(state.users) ||
     !Array.isArray(state.activities) ||
     !Array.isArray(state.registrations) ||
@@ -122,18 +122,12 @@ function createMySqlBackendStore(): BackendStore {
       await connection.beginTransaction();
       transactionStarted = true;
       const initial = JSON.stringify(createSeed());
-      await connection.execute(
-        "INSERT IGNORE INTO app_state (id, payload, updated_at) VALUES ('joyto-state', ?, NOW())",
-        [initial],
-      );
+      await connection.execute("INSERT IGNORE INTO app_state (id, payload, updated_at) VALUES ('joyto-state', ?, NOW())", [initial]);
       const [rows] = await connection.query("SELECT payload FROM app_state WHERE id = 'joyto-state' LIMIT 1 FOR UPDATE");
       const records = Array.isArray(rows) ? rows : [];
       const draft = parseStatePayload((records[0] as { payload?: unknown } | undefined)?.payload);
       const result = mutator(draft);
-      await connection.execute(
-        "UPDATE app_state SET payload = ?, updated_at = NOW() WHERE id = 'joyto-state'",
-        [JSON.stringify(draft)],
-      );
+      await connection.execute("UPDATE app_state SET payload = ?, updated_at = NOW() WHERE id = 'joyto-state'", [JSON.stringify(draft)]);
       await connection.commit();
       transactionStarted = false;
       return { result, state: draft };

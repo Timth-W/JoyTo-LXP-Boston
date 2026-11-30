@@ -15,7 +15,7 @@ import {
   upcomingOutings,
   userById,
 } from "../selectors";
-import type { Intent, State, User } from "../types";
+import type { Activity, Intent, State, User } from "../types";
 
 export type Proposal =
   /** Sign up to an activity. */
@@ -137,6 +137,19 @@ export function proposalsFor(s: State, user: User, seniorId?: string): Proposal[
 export function joySuggestions(proposals: readonly Proposal[], activityIds: readonly string[] | null = null): Proposal[] {
   return proposals.filter((proposal) =>
     activityIds === null ? proposal.kind !== "upcoming" : proposal.kind === "join" && activityIds.includes(proposal.activityId),
+  );
+}
+
+/** Pick one eligible activity per price tier, giving the assistant's ranked IDs priority. */
+export function joyActivityOptions(activities: readonly Activity[], preferredIds: readonly string[] = []): Activity[] {
+  const byId = new Map(activities.map((activity) => [activity.id, activity]));
+  const preferred = preferredIds.flatMap((id) => {
+    const activity = byId.get(id);
+    return activity ? [activity] : [];
+  });
+  const ranked = [...preferred, ...activities];
+  return [ranked.find((activity) => activity.priceCents === 0), ranked.find((activity) => activity.priceCents > 0)].filter(
+    (activity) => activity !== undefined,
   );
 }
 

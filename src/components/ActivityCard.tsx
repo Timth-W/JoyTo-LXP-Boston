@@ -22,6 +22,7 @@ export function ActivityCard({
   via = "catalogue",
   headingLevel = 3,
   featured = false,
+  activityHref,
 }: {
   activity: Activity;
   viewer?: User;
@@ -29,6 +30,7 @@ export function ActivityCard({
   via?: "assistant" | "catalogue";
   headingLevel?: 2 | 3;
   featured?: boolean;
+  activityHref?: (id: string) => string;
 }) {
   const { state } = useStore();
   const { t, f } = useI18n();
@@ -56,7 +58,7 @@ export function ActivityCard({
         <div className="min-0 stack-sm" style={{ flex: 1 }}>
           <Heading>
             {viewer?.role === "senior" ? (
-              <Link href={`/senior/activities/${activity.id}`} className="activity-title-link">
+              <Link href={activityHref?.(activity.id) ?? `/senior/activities/${activity.id}`} className="activity-title-link">
                 {f.text(activity.title)}
               </Link>
             ) : (
@@ -92,7 +94,8 @@ export function ActivityCard({
         <div className="activity-mobile-status">
           {mine ? (
             <span className="badge badge-ok">
-              <Icon name="check" size={17} /> {t.activity.registered}
+              <Icon name="check" size={17} />{" "}
+              {activityHref && viewer ? t.family.activityRegistered(viewer.firstName) : t.activity.registered}
             </span>
           ) : (
             <span className="muted small">{left > 0 ? t.activity.seatsLeft(left) : t.activity.full}</span>
@@ -101,7 +104,7 @@ export function ActivityCard({
       ) : null}
       {footer}
 
-      <ActivityRegistration activity={activity} viewer={viewer} via={via} />
+      <ActivityRegistration activity={activity} viewer={viewer} via={via} onBehalf={Boolean(activityHref)} />
     </article>
   );
 }

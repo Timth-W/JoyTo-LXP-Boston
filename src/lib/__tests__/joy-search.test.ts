@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { activityTurn } from "../ai/activity-intent";
 import { demoAssistant } from "../ai/demo";
 import { buildUserContent } from "../ai/prompt";
 import type { AssistantRequest, Candidate } from "../ai/schema";
+import { joyActivityOptions } from "../joy/proposals";
 import { joyActivitySearchSchema } from "../joy/realtime";
 import { rankActivitySearch } from "../matching";
 import { createSeed } from "../seed";
@@ -75,5 +77,22 @@ describe("Joy's activity search", () => {
     expect(rankActivitySearch(state, senior, search, 2).map(({ item }) => item.id)).toEqual(["a13"]);
     expect(rankActivitySearch(state, senior, { ...search, moment: "am" }, 2)).toEqual([]);
     expect(rankActivitySearch(state, senior, search, 2, ["a13"])).toEqual([]);
+  });
+
+  it("offers both prices in the requested category even if the assistant only recommends a paid activity", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-30T09:00"));
+    const state = createSeed();
+    const senior = state.users.find(({ id }) => id === "u-marie")!;
+    const { search } = activityTurn({ ...request("I want listen music", [], "en"), today: "2026-11-30T09:00" });
+    const ranked = rankActivitySearch(state, senior, search).map(({ item }) => item);
+
+    expect(joyActivityOptions(ranked, ["a21", "a12"]).map(({ id, priceCents }) => [id, priceCents])).toEqual([
+      ["a13", 0],
+      ["a21", 1200],
+    ]);
+
+    const otherResults = rankActivitySearch(state, senior, search, undefined, ["a13"]).map(({ item }) => item);
+    expect(joyActivityOptions(otherResults).map(({ id }) => id)).toEqual(["a21"]);
   });
 });

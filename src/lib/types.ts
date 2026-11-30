@@ -31,18 +31,24 @@ export type Relation = "son" | "daughter" | "grandchild" | "partner" | "friend" 
 export interface User {
   id: string;
   role: Role;
-  email: string;
+  email?: string;
   /** Demo only: SHA-256 hash computed in the browser. Real auth must be handled by the backend. */
-  passwordHash: string;
+  passwordHash?: string;
+  /** Senior record created and managed by its linked family account, without sign-in credentials. */
+  managed?: true;
   firstName: string;
   lastName: string;
   bio: Text;
+  /** Private practical restrictions and accommodations for the senior's outings. */
+  healthRestrictions?: string;
   sector: SectorId;
   interests: Category[];
   availability: Slot[];
   createdAt: string;
   /** Senior only: code shared with relatives so they can link their account. */
   inviteCode?: string;
+  /** One-time account access invitation. Only the digest is persisted. */
+  seniorAccessInvite?: { codeHash: string; expiresAt: number };
   companion?: { sectors: SectorId[]; verified: boolean };
   /** Demo profile shown on the welcome screen. */
   demo?: boolean;
@@ -55,6 +61,7 @@ export interface FamilyLink {
   familyId: string;
   relation: Relation;
   createdAt: string;
+  seniorAccessGranted?: boolean;
 }
 
 export interface Activity {
@@ -223,12 +230,21 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+export interface AppSession {
+  tokenHash: string;
+  userId: string;
+  expiresAt: number;
+  actingSeniorId?: string;
+}
+
 export interface State {
   version: number;
   /** Demo clock (local ISO time). Replace with the real date in production. */
   now: string;
   currentUserId: string | null;
-  sessions?: { tokenHash: string; userId: string; expiresAt: number }[];
+  sessions?: AppSession[];
+  /** Set only in the API view when the signed-in family is using a senior account. */
+  delegatedSenior?: true;
   users: User[];
   links: FamilyLink[];
   activities: Activity[];

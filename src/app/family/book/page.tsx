@@ -7,6 +7,8 @@ import { BookingForm } from "@/components/BookingForm";
 import { SeniorSwitcher } from "@/components/SeniorSwitcher";
 import { BackLink, Empty, Loading, PageHead } from "@/components/ui";
 import { useI18n } from "@/i18n";
+import { addMinutes } from "@/lib/format";
+import { activityById, isActivityPast } from "@/lib/selectors";
 import { useActiveSenior } from "@/lib/useActiveSenior";
 import { useStore } from "@/lib/store";
 
@@ -19,25 +21,35 @@ export default function FamilyBookPage() {
 }
 
 function FamilyBooking() {
-  const { me } = useStore();
+  const { state, me } = useStore();
   const { t } = useI18n();
   const router = useRouter();
-  const requestedSeniorId = useSearchParams().get("senior");
+  const params = useSearchParams();
+  const requestedSeniorId = params.get("senior");
   const { seniors, senior, choose } = useActiveSenior(requestedSeniorId);
   if (!me) return null;
+  const activity = activityById(state, params.get("activity"));
+  const initial =
+    activity && !isActivityPast(activity.start)
+      ? { activityId: activity.id, start: addMinutes(activity.start, -15), durationMin: 150 }
+      : undefined;
 
   return (
     <div className="stack-lg">
-      <BackLink href="/family" />
-      <PageHead title={senior ? t.family.bookFor(senior.firstName) : t.family.book} lead={t.family.bookLead} />
+      <BackLink href={senior ? `/family/relatives/${senior.id}/outings` : "/family"} />
+      <PageHead
+        title={senior ? t.family.bookFor(senior.firstName) : t.family.book}
+        lead={senior?.managed ? t.family.managedBookLead : t.family.bookLead}
+      />
       {senior ? (
         <>
           <SeniorSwitcher seniors={seniors} value={senior.id} onChange={choose} />
           <BookingForm
-            key={senior.id}
+            key={`${senior.id}:${initial?.activityId ?? ""}`}
             senior={senior}
             booker={me}
             payers={[me]}
+            initial={initial}
             via="manual"
             onBooked={(id) => router.push(`/family/outings/${id}`)}
           />
@@ -47,7 +59,7 @@ function FamilyBooking() {
           icon="link"
           action={
             <Link href="/family" className="btn btn-sm">
-              {t.family.connect}
+              {t.family.addLovedOne}
             </Link>
           }
         >

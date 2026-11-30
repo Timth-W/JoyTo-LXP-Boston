@@ -2365,6 +2365,36 @@ select.input {
 .profile-family-panel .list {
   margin: 0;
 }
+.list > .family-link-row {
+  flex-wrap: wrap;
+}
+.list > .family-link-row-senior {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.family-link-row .person-name {
+  overflow-wrap: anywhere;
+}
+.family-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.family-link-actions .btn {
+  max-width: 100%;
+  padding-block: 8px;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.family-link-question {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 959px) {
   .profile-page-layout {
     grid-template-columns: 1fr;

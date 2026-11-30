@@ -87,12 +87,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const response = await fetch("/api/backend", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action, payload }),
+          body: JSON.stringify({ action, payload, actorId: ref.current.currentUserId }),
         });
         const result = (await response.json().catch(() => null)) as { ok?: boolean; result?: unknown; state?: State } | null;
         if (!response.ok || !result?.ok || !result.state) throw new Error("Backend mutation failed");
         const confirmation = outingConfirmationAfter(ref.current, result.state, action, result.result, payload);
-        commit(result.state);
+        if (action !== "enter-senior-account" && action !== "leave-senior-account") commit(result.state);
         if (confirmation) setOutingConfirmation(confirmation);
         else if (action === "logout" || action === "reset-demo") setOutingConfirmation(null);
         setRequestError(false);

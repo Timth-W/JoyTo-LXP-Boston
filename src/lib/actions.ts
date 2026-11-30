@@ -3,20 +3,24 @@
  * They are dispatched by the backend API inside a store transaction.
  * Actions never write text: notifications store a type and ids, translated at display time.
  */
+import { createHash, randomBytes } from "node:crypto";
 import { DEMO_LATER, DEMO_NOW, PRICING } from "./constants";
 import { generateInviteCode, normalizeEmail } from "./auth";
 import { isCompatible } from "./matching";
 import { cancellationOutcome, splitPayment } from "./pricing";
 import {
   defaultAutoAcceptVerifiedCompanion,
+  activityById,
   findSeniorByCode,
   findUserByEmail,
   familyOf,
   giftMinutesLeft,
   isLinked,
+  isPast,
   missionById,
   offersFor,
   paymentFor,
+  seatsLeft,
   userById,
 } from "./selectors";
 import type {
@@ -35,6 +39,7 @@ import type {
 export const nextId = (s: State, prefix: string) => `${prefix}${++s.seq}`;
 
 export function notify(s: State, userId: string, type: NotificationType, params: NotificationParams, href: string) {
+  if (userById(s, userId)?.managed) return;
   s.notifications.push({ id: nextId(s, "n"), userId, type, params, href, read: false, createdAt: s.now });
 }
 
@@ -66,8 +71,8 @@ export function uniqueInviteCode(s: State): string {
 export function signUp(s: State, input: SignUpInput): { ok: true; userId: string } | { ok: false; error: AuthError } {
   const email = normalizeEmail(input.email);
   if (findUserByEmail(s, email)) return { ok: false, error: "emailTaken" };
-  const senior = input.role === "family" && input.inviteCode ? findSeniorByCode(s, input.inviteCode) : undefined;
-  if (input.role === "family" && input.inviteCode && !senior) return { ok: false, error: "code" };
+  const invitation = input.role === "family" && input.inviteCode ? findFamilyInvitation(s, input.inviteCode) : undefined;
+  if (input.role === "family" && input.inviteCode && !invitation) return { ok: false, error: "code" };
 
   const user: User = {
     id: nextId(s, "u-"),
@@ -93,20 +98,21 @@ export function signUp(s: State, input: SignUpInput): { ok: true; userId: string
     {},
     input.role === "senior" ? "/senior/profile" : input.role === "companion" ? "/companion/profile" : "/family/profile",
   );
-  if (senior) linkFamily(s, senior.id, user.id, input.relation ?? "other");
+  if (invitation) redeemFamilyInvitation(s, invitation, user.id, input.relation ?? "other");
   return { ok: true, userId: user.id };
 }
 
 export function login(s: State, email: string, passwordHash: string): { ok: true; user: User } | { ok: false; error: AuthError } {
   const user = findUserByEmail(s, email);
-  if (!user || user.passwordHash !== passwordHash) return { ok: false, error: "credentials" };
+  if (!user?.passwordHash || user.passwordHash !== passwordHash) return { ok: false, error: "credentials" };
   s.currentUserId = user.id;
   return { ok: true, user };
 }
 
 /** Demo only: open a demo profile without a password. */
 export function loginAsDemo(s: State, userId: string) {
-  if (userById(s, userId)?.demo) s.currentUserId = userId;
+  const user = userById(s, userId);
+  if (user?.demo && !user.managed) s.currentUserId = userId;
 }
 
 export function logout(s: State) {
@@ -119,7 +125,28 @@ export function toggleDemoTime(s: State) {
 
 /* ---------- Family links ---------- */
 
-export function linkFamily(s: State, seniorId: string, familyId: string, relation: Relation): AuthError | null {
+export type ManagedSeniorInput = Pick<User, "firstName" | "lastName" | "sector"> & { relation: Relation };
+
+export function addManagedSenior(s: State, familyId: string, input: ManagedSeniorInput): { seniorId: string } {
+  if (userById(s, familyId)?.role !== "family") throw new Error("Only a family account can add a loved one.");
+  const seniorId = nextId(s, "u-");
+  s.users.push({
+    id: seniorId,
+    role: "senior",
+    managed: true,
+    firstName: input.firstName.trim(),
+    lastName: input.lastName.trim(),
+    bio: "",
+    sector: input.sector,
+    interests: [],
+    availability: [],
+    createdAt: s.now,
+  });
+  linkFamily(s, seniorId, familyId, input.relation);
+  return { seniorId };
+}
+
+function linkFamily(s: State, seniorId: string, familyId: string, relation: Relation): AuthError | null {
   if (isLinked(s, seniorId, familyId)) return "alreadyLinked";
   s.links.push({ id: nextId(s, "l"), seniorId, familyId, relation, createdAt: s.now });
   notify(s, seniorId, "familyLinked", { actorId: familyId }, "/senior/profile");
@@ -128,17 +155,73 @@ export function linkFamily(s: State, seniorId: string, familyId: string, relatio
 }
 
 /** Called by a relative who enters the invite code of a senior. */
-export function linkByCode(s: State, familyId: string, code: string, relation: Relation): AuthError | null {
-  const senior = findSeniorByCode(s, code);
-  if (!senior) return "code";
-  return linkFamily(s, senior.id, familyId, relation);
+export function linkByCode(s: State, familyId: string, code: string, relation: Relation): AuthError | { seniorId: string } {
+  const invitation = findFamilyInvitation(s, code);
+  return invitation ? redeemFamilyInvitation(s, invitation, familyId, relation) : "code";
+}
+
+interface FamilyInvitation {
+  senior: User;
+  grantsAccess: boolean;
+}
+
+const hashAccessCode = (code: string) => createHash("sha256").update(code).digest("hex");
+
+function findFamilyInvitation(s: State, input: string): FamilyInvitation | undefined {
+  const code = input.trim().toUpperCase();
+  if (!code.startsWith("JOY-ACCESS")) {
+    const senior = findSeniorByCode(s, code);
+    return senior ? { senior, grantsAccess: false } : undefined;
+  }
+  if (!/^JOY-ACCESS-[A-F0-9]{32}$/.test(code)) return undefined;
+  const hash = hashAccessCode(code);
+  const now = Date.now();
+  const senior = s.users.find(
+    (user) =>
+      user.role === "senior" && !user.managed && user.seniorAccessInvite?.codeHash === hash && user.seniorAccessInvite.expiresAt > now,
+  );
+  return senior ? { senior, grantsAccess: true } : undefined;
+}
+
+function redeemFamilyInvitation(
+  s: State,
+  { senior, grantsAccess }: FamilyInvitation,
+  familyId: string,
+  relation: Relation,
+): AuthError | { seniorId: string } {
+  const error = linkFamily(s, senior.id, familyId, relation);
+  if (error && !grantsAccess) return error;
+  if (grantsAccess) {
+    const link = s.links.find((item) => item.seniorId === senior.id && item.familyId === familyId)!;
+    link.seniorAccessGranted = true;
+    delete senior.seniorAccessInvite;
+  }
+  return { seniorId: senior.id };
+}
+
+export function redeemSeniorAccessFor(s: State, familyId: string, seniorId: string, code: string): boolean {
+  if (!isLinked(s, seniorId, familyId)) return false;
+  const invitation = findFamilyInvitation(s, code);
+  if (!invitation?.grantsAccess || invitation.senior.id !== seniorId) return false;
+  redeemFamilyInvitation(s, invitation, familyId, "other");
+  return true;
+}
+
+export function createSeniorAccessInvite(s: State, seniorId: string): string {
+  const senior = userById(s, seniorId);
+  if (senior?.role !== "senior" || senior.managed) throw new Error("You cannot create this invitation.");
+  const code = `JOY-ACCESS-${randomBytes(16).toString("hex").toUpperCase()}`;
+  senior.seniorAccessInvite = { codeHash: hashAccessCode(code), expiresAt: Date.now() + 24 * 60 * 60 * 1000 };
+  return code;
 }
 
 /** Either side can remove the link; the other side is told. */
 export function unlinkFamily(s: State, linkId: string, byUserId: string) {
   const link = s.links.find((l) => l.id === linkId);
   if (!link || (link.seniorId !== byUserId && link.familyId !== byUserId)) return;
+  if (userById(s, link.seniorId)?.managed) return;
   s.links = s.links.filter((l) => l.id !== linkId);
+  clearFamilySeniorAccess(s, link.familyId, link.seniorId);
   const other = link.seniorId === byUserId ? link.familyId : link.seniorId;
   const href = other === link.seniorId ? "/senior/profile" : "/family/profile";
   notify(s, other, "familyRemoved", { actorId: byUserId }, href);
@@ -146,15 +229,29 @@ export function unlinkFamily(s: State, linkId: string, byUserId: string) {
 
 export function regenerateInviteCode(s: State, seniorId: string) {
   const u = userById(s, seniorId);
-  if (u?.role === "senior") u.inviteCode = uniqueInviteCode(s);
+  if (u?.role === "senior" && !u.managed) u.inviteCode = uniqueInviteCode(s);
+}
+
+export function setFamilySeniorAccess(s: State, seniorId: string, linkId: string, granted: boolean) {
+  const senior = userById(s, seniorId);
+  const link = s.links.find((item) => item.id === linkId && item.seniorId === seniorId);
+  if (senior?.role !== "senior" || senior.managed || !link) throw new Error("You cannot change this access.");
+  link.seniorAccessGranted = granted;
+  if (!granted) clearFamilySeniorAccess(s, link.familyId, seniorId);
+}
+
+function clearFamilySeniorAccess(s: State, familyId: string, seniorId: string) {
+  for (const session of s.sessions ?? []) {
+    if (session.userId === familyId && session.actingSeniorId === seniorId) delete session.actingSeniorId;
+  }
 }
 
 /* ---------- Activities ---------- */
 
 export function register(s: State, activityId: string, seniorId: string, via: "assistant" | "catalogue") {
   if (s.registrations.some((r) => r.activityId === activityId && r.seniorId === seniorId)) return;
-  const a = s.activities.find((x) => x.id === activityId);
-  if (!a) return;
+  const a = activityById(s, activityId);
+  if (!a || isPast(s, a.start) || seatsLeft(s, a) <= 0) throw new Error("This activity is unavailable for registration.");
   s.registrations.push({ id: nextId(s, "r"), activityId, seniorId, via });
   for (const relative of familyOf(s, seniorId)) {
     notify(s, relative.id, "seniorRegistered", { seniorId, activityId, date: a.start }, "/family");
@@ -421,6 +518,13 @@ export function updateProfile(s: State, userId: string, patch: ProfilePatch) {
   const { companionSectors, ...rest } = patch;
   Object.assign(u, rest);
   if (companionSectors && u.companion) u.companion.sectors = companionSectors;
+}
+
+export function updateSeniorHealth(s: State, seniorId: string, restrictions: string) {
+  const senior = userById(s, seniorId);
+  if (senior?.role !== "senior") throw new Error("You cannot change these health restrictions.");
+  if (restrictions) senior.healthRestrictions = restrictions;
+  else delete senior.healthRestrictions;
 }
 
 export function markAllRead(s: State, userId: string) {

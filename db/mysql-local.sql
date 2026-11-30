@@ -10,20 +10,27 @@ CREATE TABLE app_state (
 CREATE TABLE users (
   id VARCHAR(64) PRIMARY KEY,
   role ENUM('senior', 'companion', 'family') NOT NULL,
-  email VARCHAR(255) NOT NULL UNIQUE,
-  password_hash CHAR(64) NOT NULL,
+  email VARCHAR(255) UNIQUE,
+  password_hash CHAR(64),
+  managed BOOLEAN NOT NULL DEFAULT FALSE,
   first_name VARCHAR(100) NOT NULL,
   last_name VARCHAR(100) NOT NULL,
   bio_en TEXT NOT NULL,
   bio_fr TEXT NOT NULL,
+  health_restrictions VARCHAR(500),
   sector ENUM('gardens', 'centre', 'station', 'university') NOT NULL,
   interests JSON NOT NULL DEFAULT ('[]'),
   availability JSON NOT NULL DEFAULT ('[]'),
   invite_code VARCHAR(32) DEFAULT NULL UNIQUE,
+  senior_access_invite_hash CHAR(64) DEFAULT NULL UNIQUE,
+  senior_access_invite_expires_at DATETIME DEFAULT NULL,
   locale ENUM('en', 'fr') NOT NULL DEFAULT 'en',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   demo TINYINT(1) NOT NULL DEFAULT 0,
-  CHECK (invite_code IS NULL OR role = 'senior')
+  CHECK (invite_code IS NULL OR role = 'senior'),
+  CHECK (health_restrictions IS NULL OR role = 'senior'),
+  CHECK ((managed AND role = 'senior' AND email IS NULL AND password_hash IS NULL AND invite_code IS NULL)
+      OR (NOT managed AND email IS NOT NULL AND password_hash IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE companion_profiles (
@@ -39,6 +46,7 @@ CREATE TABLE family_links (
   senior_id VARCHAR(64) NOT NULL,
   family_id VARCHAR(64) NOT NULL,
   relation ENUM('son', 'daughter', 'grandchild', 'partner', 'friend', 'neighbour', 'other') NOT NULL,
+  senior_access_granted BOOLEAN NOT NULL DEFAULT FALSE,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_family_link (senior_id, family_id),
   CONSTRAINT fk_family_links_senior FOREIGN KEY (senior_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -114,8 +122,10 @@ CREATE TABLE visit_reports (
 CREATE TABLE app_sessions (
   token_hash CHAR(64) PRIMARY KEY,
   user_id VARCHAR(64) NOT NULL,
+  acting_senior_id VARCHAR(64) NULL,
   expires_at DATETIME NOT NULL,
-  CONSTRAINT fk_app_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  CONSTRAINT fk_app_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_app_sessions_senior FOREIGN KEY (acting_senior_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE offers (

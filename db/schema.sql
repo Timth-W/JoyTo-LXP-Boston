@@ -15,21 +15,30 @@ create type offer_status    as enum ('pending', 'accepted', 'declined', 'withdra
 create type payment_status  as enum ('authorized', 'captured', 'refunded');
 create type booking_source  as enum ('assistant', 'manual', 'catalogue');
 
--- Profiles. With Supabase, id = auth.users.id: passwords live in Supabase Auth, never here.
+-- Account profiles use auth.users.id. Family-managed senior records have no auth identity.
 create table profiles (
   id             uuid primary key default gen_random_uuid(),
   role           user_role not null,
-  email          text not null unique,
+  email          text unique,
+  managed        boolean not null default false,
   first_name     text not null,
   last_name      text not null,
   bio            text not null default '',
+  health_restrictions varchar(500),
   sector         sector_id not null,
   interests      category[] not null default '{}',
   availability   text[] not null default '{}',          -- slots such as 'sat-pm'
   invite_code    text unique,                           -- seniors only, e.g. 'JOY-4821'
+  senior_access_invite_hash char(64) unique,
+  senior_access_invite_expires_at timestamptz,
   locale         text not null default 'en' check (locale in ('en', 'fr')),
   created_at     timestamptz not null default now(),
-  constraint invite_code_only_for_seniors check (invite_code is null or role = 'senior')
+  constraint invite_code_only_for_seniors check (invite_code is null or role = 'senior'),
+  constraint health_restrictions_only_for_seniors check (health_restrictions is null or role = 'senior'),
+  constraint managed_senior_identity check (
+    (managed and role = 'senior' and email is null and invite_code is null)
+    or (not managed and email is not null)
+  )
 );
 
 -- Companion-specific data (one row per companion).
@@ -46,6 +55,7 @@ create table family_links (
   senior_id      uuid not null references profiles(id) on delete cascade,
   family_id      uuid not null references profiles(id) on delete cascade,
   relation       relation_type not null,
+  senior_access_granted boolean not null default false,
   created_at     timestamptz not null default now(),
   unique (senior_id, family_id)
 );
@@ -120,6 +130,7 @@ create table visit_reports (
 create table app_sessions (
   token_hash char(64) primary key,
   user_id uuid not null references profiles(id) on delete cascade,
+  acting_senior_id uuid references profiles(id) on delete set null,
   expires_at timestamptz not null
 );
 alter table app_sessions enable row level security;

@@ -1,7 +1,8 @@
 import type { Category, DayKey, OutingType, Relation, Role, SectorId } from "./types";
 
 export const APP_NAME = "JoyTo";
-export const STATE_VERSION = 7;
+export const STATE_VERSION = 11;
+export const HEALTH_RESTRICTIONS_MAX_LENGTH = 500;
 
 export const CATEGORY_IDS: Category[] = ["gardening", "cooking", "games", "culture", "walk", "music", "coffee"];
 export const OUTING_TYPE_IDS: OutingType[] = ["activity", "walk", "errands", "company"];

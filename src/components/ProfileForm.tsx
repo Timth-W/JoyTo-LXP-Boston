@@ -80,8 +80,8 @@ export function ProfileForm({ user, section }: { user: User; section?: "informat
               <Icon name="user" />
             </span>
             <div>
-              <h2 id="profile-about-title">{t.profileEditor.aboutTitle}</h2>
-              <p>{t.profileEditor.aboutHelp}</p>
+              <h2 id="profile-about-title">{user.managed ? t.family.lovedOneDetails : t.profileEditor.aboutTitle}</h2>
+              {user.managed ? null : <p>{t.profileEditor.aboutHelp}</p>}
             </div>
           </div>
           <div className="profile-identity">
@@ -91,7 +91,7 @@ export function ProfileForm({ user, section }: { user: User; section?: "informat
                 {firstName} {lastName}
               </strong>
               <p className="muted small" style={{ overflowWrap: "anywhere" }}>
-                {t.roles[user.role]} · {user.email}
+                {user.managed ? t.family.managedProfile : `${t.roles[user.role]} · ${user.email ?? ""}`}
               </p>
             </div>
           </div>
@@ -147,7 +147,7 @@ export function ProfileForm({ user, section }: { user: User; section?: "informat
               aria-describedby="profile-bio-help"
             />
             <div className="profile-bio-help">
-              <small id="profile-bio-help">{t.profileEditor.bioHelp}</small>
+              <small id="profile-bio-help">{user.managed ? t.family.lovedOneBioHelp : t.profileEditor.bioHelp}</small>
               <span>{t.profileEditor.characters(bio.length)}</span>
             </div>
           </div>
@@ -174,8 +174,8 @@ export function ProfileForm({ user, section }: { user: User; section?: "informat
                   <Icon name="leaf" />
                 </span>
                 <div>
-                  <h2 id="profile-preferences-title">{section ? t.profile.interests : t.profileEditor.preferencesTitle}</h2>
-                  <p>{t.profileEditor.preferencesHelp}</p>
+                  <h2 id="profile-preferences-title">{section || user.managed ? t.profile.interests : t.profileEditor.preferencesTitle}</h2>
+                  {user.managed ? null : <p>{t.profileEditor.preferencesHelp}</p>}
                 </div>
               </div>
               {!section ? <SectorPicker legend={t.profile.sector} value={sector} onChange={setSector} /> : null}
@@ -193,7 +193,7 @@ export function ProfileForm({ user, section }: { user: User; section?: "informat
                 </span>
                 <div>
                   <h2 id="profile-availability-title">{t.profile.availability}</h2>
-                  <p>{t.profile.availabilityHelp}</p>
+                  {user.managed ? null : <p>{t.profile.availabilityHelp}</p>}
                 </div>
               </div>
               <SlotPicker byDay legend={t.profileEditor.chooseSlots} value={availability} onChange={setAvailability} />
@@ -202,7 +202,7 @@ export function ProfileForm({ user, section }: { user: User; section?: "informat
         </>
       ) : null}
 
-      {!section ? (
+      {!section && !user.managed ? (
         <section className="card profile-section">
           <div className="profile-section-head">
             <span className="profile-section-icon">

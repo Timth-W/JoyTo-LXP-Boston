@@ -6,6 +6,7 @@ import { useI18n } from "@/i18n";
 import { cancellationOutcome } from "@/lib/pricing";
 import {
   activityById,
+  canManageSenior,
   canViewOwnedMission,
   companionOf,
   isPast,
@@ -64,6 +65,7 @@ export function OutingDetail({ missionId, viewer, backHref }: { missionId: strin
   const status = ownerStatus(state, m);
   const past = isPast(state, m.start);
   const isSenior = viewer.id === m.seniorId;
+  const canRate = isSenior || canManageSenior(state, viewer, m.seniorId);
   const canCancel = isSenior || viewer.id === m.payerId || viewer.id === m.bookedById;
 
   async function submitCancel(e: FormEvent) {
@@ -238,7 +240,7 @@ export function OutingDetail({ missionId, viewer, backHref }: { missionId: strin
             <p>
               <Stars value={m.rating} /> {m.review}
             </p>
-          ) : isSenior ? (
+          ) : canRate ? (
             <form className="form" onSubmit={submitRating}>
               <fieldset className="field">
                 <legend>{t.outing.rating}</legend>

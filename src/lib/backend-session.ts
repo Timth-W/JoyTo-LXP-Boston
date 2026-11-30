@@ -1,15 +1,20 @@
 import { createHash, randomBytes } from "node:crypto";
+import { redeemSeniorAccessFor } from "./actions";
+import type { SeniorAccountEntryResult } from "./backend-contract";
 import { isCompatible } from "./matching";
 import {
   acceptedOffer,
+  canAccessSeniorHealth,
+  canEnterSeniorAccount,
   canViewOwnedMission,
+  isLinked,
   missionForCompanion,
   paymentFor,
   userById,
   visitReportFor,
   type MissionView,
 } from "./selectors";
-import type { Mission, State, User } from "./types";
+import type { AppSession, Mission, State, User } from "./types";
 
 export const SESSION_COOKIE = "joyto_session";
 export const SESSION_SECONDS = 30 * 24 * 60 * 60;
@@ -18,11 +23,22 @@ function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export function sessionActor(state: State, token: string | undefined) {
+function findSession(state: State, token: string | undefined) {
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return undefined;
   const hash = hashToken(token);
-  const session = state.sessions?.find((entry) => entry.tokenHash === hash && entry.expiresAt > Date.now());
-  return userById(state, session?.userId);
+  return state.sessions?.find((entry) => entry.tokenHash === hash && entry.expiresAt > Date.now());
+}
+
+export function sessionIdentity(state: State, token: string | undefined) {
+  const session = findSession(state, token);
+  const owner = userById(state, session?.userId);
+  const targetId = session?.actingSeniorId;
+  const senior = targetId && canEnterSeniorAccount(state, owner, targetId) ? userById(state, targetId) : undefined;
+  return { actor: senior ?? (owner?.managed ? undefined : owner), delegated: Boolean(senior) };
+}
+
+export function sessionActor(state: State, token: string | undefined) {
+  return sessionIdentity(state, token).actor;
 }
 
 export function removeSession(state: State, token: string | undefined) {
@@ -32,15 +48,53 @@ export function removeSession(state: State, token: string | undefined) {
 }
 
 export function createSession(state: State, userId: string, previousToken: string | undefined) {
+  return replaceSession(state, { userId, expiresAt: Date.now() + SESSION_SECONDS * 1000 }, previousToken);
+}
+
+function replaceSession(state: State, session: Omit<AppSession, "tokenHash">, previousToken: string | undefined) {
   removeSession(state, previousToken);
   const now = Date.now();
   const token = randomBytes(32).toString("hex");
   state.sessions = (state.sessions ?? []).filter((entry) => entry.expiresAt > now);
-  state.sessions.push({ tokenHash: hashToken(token), userId, expiresAt: now + SESSION_SECONDS * 1000 });
+  state.sessions.push({ ...session, tokenHash: hashToken(token) });
   return token;
 }
 
-function profileView(user: User, { own = false, linked = false, interests = false, companion = false } = {}): User {
+export function enterSeniorAccount(
+  state: State,
+  token: string | undefined,
+  seniorId: unknown,
+  accessCode: unknown,
+): { result: SeniorAccountEntryResult; nextToken?: string } {
+  const session = findSession(state, token);
+  const family = userById(state, session?.userId);
+  if (
+    !session ||
+    session.actingSeniorId ||
+    family?.role !== "family" ||
+    typeof seniorId !== "string" ||
+    userById(state, seniorId)?.role !== "senior" ||
+    !isLinked(state, seniorId, family.id)
+  ) {
+    throw new Error("You cannot access this senior account.");
+  }
+  if (!canEnterSeniorAccount(state, family, seniorId)) {
+    if (typeof accessCode !== "string" || !accessCode.trim()) return { result: "accessRequired" };
+    if (!redeemSeniorAccessFor(state, family.id, seniorId, accessCode)) return { result: "invalidCode" };
+  }
+  return {
+    result: "entered",
+    nextToken: replaceSession(state, { userId: session.userId, expiresAt: session.expiresAt, actingSeniorId: seniorId }, token),
+  };
+}
+
+export function leaveSeniorAccount(state: State, token: string | undefined) {
+  const session = findSession(state, token);
+  if (!session || userById(state, session.userId)?.role !== "family") throw new Error("There is no family session to return to.");
+  return replaceSession(state, { userId: session.userId, expiresAt: session.expiresAt }, token);
+}
+
+function profileView(user: User, { own = false, linked = false, interests = false, companion = false, health = false } = {}): User {
   const seniorPreferences = linked && user.role === "senior";
   return {
     id: user.id,
@@ -49,12 +103,14 @@ function profileView(user: User, { own = false, linked = false, interests = fals
     lastName: own || linked ? user.lastName : "",
     email: own ? user.email : "",
     passwordHash: "",
-    bio: own || companion ? user.bio : "",
+    bio: own || companion || (linked && user.managed) ? user.bio : "",
+    ...(health && user.healthRestrictions ? { healthRestrictions: user.healthRestrictions } : {}),
     sector: own || seniorPreferences ? user.sector : "centre",
     interests: own || seniorPreferences || interests || companion ? user.interests : [],
     availability: own || seniorPreferences ? user.availability : [],
     createdAt: own ? user.createdAt : "",
     inviteCode: own && user.role === "senior" ? user.inviteCode : undefined,
+    ...((own || linked) && user.managed ? { managed: user.managed } : {}),
     demo: own ? user.demo : undefined,
     companion:
       (own || companion) && user.companion ? { verified: user.companion.verified, sectors: own ? user.companion.sectors : [] } : undefined,
@@ -113,11 +169,12 @@ function companionMissionView(state: State, mission: Mission, viewer: User): Mis
 }
 
 export function backendView(state: State, token: string | undefined): State {
-  const viewer = sessionActor(state, token);
+  const { actor: viewer, delegated } = sessionIdentity(state, token);
   const view: State = {
     version: state.version,
     now: state.now,
     currentUserId: viewer?.id ?? null,
+    ...(delegated ? { delegatedSenior: true } : {}),
     activities: state.activities,
     users: [],
     links: [],
@@ -189,7 +246,7 @@ export function backendView(state: State, token: string | undefined): State {
     const interests = seniorProfiles.has(user.id);
     const offered = companionProfiles.has(user.id);
     return own || linked || interests || offered || contacts.has(user.id)
-      ? [profileView(user, { own, linked, interests, companion: offered })]
+      ? [profileView(user, { own, linked, interests, companion: offered, health: own && canAccessSeniorHealth(viewer, delegated) })]
       : [];
   });
   return view;

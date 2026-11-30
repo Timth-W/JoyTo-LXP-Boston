@@ -22,7 +22,7 @@ export interface JoyHandlers {
   respond: (text: string) => Promise<string | null>;
   onShow: (proposalId: string) => void;
   onOpen: (proposalId: string) => boolean;
-  onFind: (args: unknown) => Promise<{ proposal_id: string; line: string }[]>;
+  onFind: (args: unknown) => Promise<{ proposal_id: string; line: string; price_cents: number }[]>;
 }
 
 type Recognition = {

@@ -13,9 +13,17 @@ import { activityTurn, ANOTHER_ACTIVITY } from "@/lib/ai/activity-intent";
 import { demoAssistant } from "@/lib/ai/demo";
 import type { AssistantRequest, ModelResponse } from "@/lib/ai/schema";
 import { toLocalIso } from "@/lib/format";
-import { joinProposal, joyMoodProposals, joySuggestions, proposalsFor, type JoyMood, type Proposal } from "@/lib/joy/proposals";
+import {
+  joinProposal,
+  joyActivityOptions,
+  joyMoodProposals,
+  joySuggestions,
+  proposalsFor,
+  type JoyMood,
+  type Proposal,
+} from "@/lib/joy/proposals";
 import { joyActivitySearchSchema } from "@/lib/joy/realtime";
-import { greeting, keywords, proposalCard, proposalLine } from "@/lib/joy/script";
+import { activityOptionLine, activitySearchReply, greeting, keywords, proposalCard, proposalLine } from "@/lib/joy/script";
 import { eligibleActivities, matchesActivitySearch, normalizeSearchText, rankActivitySearch } from "@/lib/matching";
 import { attendees, seatsLeft } from "@/lib/selectors";
 import { useStore } from "@/lib/store";
@@ -121,20 +129,21 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
         history: history.current,
         candidates: [],
       };
-      const { search: criteria } = activityTurn(body);
-      body.candidates = eligibleActivities(state, viewer)
-        .map((a) => ({
-          id: a.id,
-          title: f.text(a.title),
-          description: f.text(a.description),
-          category: a.category,
-          start: a.start,
-          place: f.text(a.place),
-          seatsLeft: seatsLeft(state, a),
-          attendees: attendees(state, a.id).map((p) => ({ firstName: p.firstName, interests: p.interests })),
-        }))
-        .filter((candidate) => (!another || !seenActivityIds.current.includes(candidate.id)) && matchesActivitySearch(candidate, criteria))
-        .slice(0, 40);
+      const { search: criteria, understood } = activityTurn(body);
+      const activities = rankActivitySearch(state, viewer, criteria, undefined, another ? seenActivityIds.current : []).map(
+        ({ item }) => item,
+      );
+      // Reserve room for both price tiers before applying the API's candidate limit.
+      body.candidates = [...new Set([...joyActivityOptions(activities), ...activities])].slice(0, 40).map((a) => ({
+        id: a.id,
+        title: f.text(a.title),
+        description: f.text(a.description),
+        category: a.category,
+        start: a.start,
+        place: f.text(a.place),
+        seatsLeft: seatsLeft(state, a),
+        attendees: attendees(state, a.id).map((p) => ({ firstName: p.firstName, interests: p.interests })),
+      }));
       history.current = [...body.history, { from: "user" as const, text: message }].slice(-10);
       showActivities([], another);
       search.current?.abort();
@@ -154,17 +163,31 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
       }
       if (request.signal.aborted) return null;
       out ??= demoAssistant(body);
-      const ids = [...new Set(out.suggestions.map(({ activityId }) => activityId))]
-        .filter((id) => body.candidates.some((candidate) => candidate.id === id))
-        .slice(0, 2);
-      showActivities(ids, another);
-      const [first, second] = ids.map((id) => joinProposal(state, viewer, id));
-      if (first && second)
-        return t.joy.search.options(proposalCard(first, state, viewer, x).title, proposalCard(second, state, viewer, x).title);
-      if (first) return proposalLine(first, state, viewer, x);
+      const preferredIds = out.suggestions.map(({ activityId }) => activityId);
+      const inferred = { categories: out.intent.categories, days: out.intent.days, moment: out.intent.moment ?? undefined };
+      const allowedIds = new Set(
+        body.candidates
+          .filter(
+            (candidate) =>
+              understood ||
+              (inferred.categories.length && preferredIds.length
+                ? matchesActivitySearch(candidate, inferred)
+                : preferredIds.includes(candidate.id)),
+          )
+          .map(({ id }) => id),
+      );
+      const options = joyActivityOptions(
+        activities.filter(({ id }) => allowedIds.has(id)),
+        preferredIds,
+      );
+      showActivities(
+        options.map(({ id }) => id),
+        another,
+      );
+      if (options.length) return activitySearchReply(options, body.today, x);
       return out.clarification ? `${out.reply} ${out.clarification}` : out.reply;
     },
-    [viewer, state, f, locale, showActivities, t, x],
+    [viewer, state, f, locale, showActivities, x],
   );
 
   const respond = useCallback(
@@ -252,13 +275,18 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
         showActivities([]);
         return [];
       }
-      const ranked = rankActivitySearch(state, viewer, criteria, 2, another ? seenActivityIds.current : []);
-      const ids = ranked.map((r) => r.item.id);
-      showActivities(ids, another);
-      return ids.map((id) => {
-        const p = joinProposal(state, viewer, id);
-        return { proposal_id: p.id, line: proposalLine(p, state, viewer, x) };
-      });
+      const ranked = rankActivitySearch(state, viewer, criteria, undefined, another ? seenActivityIds.current : []);
+      const options = joyActivityOptions(ranked.map(({ item }) => item));
+      showActivities(
+        options.map(({ id }) => id),
+        another,
+      );
+      const now = toLocalIso(new Date());
+      return options.map((activity) => ({
+        proposal_id: `join:${activity.id}`,
+        line: activityOptionLine(activity, now, x),
+        price_cents: activity.priceCents,
+      }));
     },
     [state, viewer, x, showActivities],
   );

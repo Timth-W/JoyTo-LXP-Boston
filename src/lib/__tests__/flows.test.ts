@@ -140,12 +140,18 @@ describe("matching", () => {
 
   it("only suggests future activities with seats, Marie gets gardening first", () => {
     const s = seed();
-    const marie = userById(s, "u-marie")!;
-    const ranked = rankActivities(s, marie);
-    expect(ranked.every((r) => r.item.start > s.now)).toBe(true);
-    expect(ranked[0].item.category).toBe("gardening");
-    register(s, ranked[0].item.id, marie.id, "assistant");
-    expect(rankActivities(s, marie).map((r) => r.item.id)).not.toContain(ranked[0].item.id);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(s.now));
+    try {
+      const marie = userById(s, "u-marie")!;
+      const ranked = rankActivities(s, marie);
+      expect(ranked.every((r) => r.item.start > s.now)).toBe(true);
+      expect(ranked[0].item.category).toBe("gardening");
+      register(s, ranked[0].item.id, marie.id, "assistant");
+      expect(rankActivities(s, marie).map((r) => r.item.id)).not.toContain(ranked[0].item.id);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("offers outings only to companions in the area and free at that time", () => {

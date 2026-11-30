@@ -11,9 +11,11 @@ import type { Activity, Category, FamilyLink, Locale, Mission, Offer, Role, Stat
 
 export const userById = (s: State, id: string | undefined): User | undefined => (id ? s.users.find((u) => u.id === id) : undefined);
 export const currentUser = (s: State): User | undefined => userById(s, s.currentUserId ?? undefined);
-export const findUserByEmail = (s: State, email: string) => s.users.find((u) => u.email === normalizeEmail(email));
+export const canAccessSeniorHealth = (user: User | undefined, delegated = false): boolean =>
+  user?.role === "senior" && (!delegated || user.managed === true);
+export const findUserByEmail = (s: State, email: string) => s.users.find((u) => !u.managed && u.email === normalizeEmail(email));
 export const findSeniorByCode = (s: State, code: string) =>
-  s.users.find((u) => u.role === "senior" && u.inviteCode === normalizeInviteCode(code));
+  s.users.find((u) => u.role === "senior" && !u.managed && u.inviteCode === normalizeInviteCode(code));
 
 export const linksOfSenior = (s: State, seniorId: string): FamilyLink[] => s.links.filter((l) => l.seniorId === seniorId);
 export const linksOfFamily = (s: State, familyId: string): FamilyLink[] => s.links.filter((l) => l.familyId === familyId);
@@ -28,10 +30,23 @@ export const seniorsOf = (s: State, familyId: string): User[] =>
 export const isLinked = (s: State, seniorId: string, familyId: string) =>
   s.links.some((l) => l.seniorId === seniorId && l.familyId === familyId);
 
+export const canManageSenior = (s: State, family: User | undefined, seniorId: string) =>
+  family?.role === "family" && userById(s, seniorId)?.managed === true && isLinked(s, seniorId, family.id);
+
+export function canEnterSeniorAccount(s: State, family: User | undefined, seniorId: string): boolean {
+  if (family?.role !== "family") return false;
+  const senior = userById(s, seniorId);
+  if (senior?.role !== "senior") return false;
+  const link = s.links.find((item) => item.familyId === family.id && item.seniorId === seniorId);
+  return Boolean(link && (senior.managed || link.seniorAccessGranted));
+}
+
 /** People allowed to pay for a senior's outing: the senior and their linked relatives. */
 export const payersFor = (s: State, seniorId: string): User[] => {
   const senior = userById(s, seniorId);
-  return senior ? [senior, ...familyOf(s, seniorId)] : [];
+  if (senior?.role !== "senior") return [];
+  const relatives = familyOf(s, seniorId);
+  return senior.managed ? relatives : [senior, ...relatives];
 };
 
 /* ---------- Activities ---------- */
@@ -195,6 +210,10 @@ export function outingsOf(s: State, seniorId: string): OutingItem[] {
 }
 
 export const upcomingOutings = (s: State, seniorId: string) => outingsOf(s, seniorId).filter((i) => !isPast(s, i.date));
+export const pastOutings = (s: State, seniorId: string) =>
+  outingsOf(s, seniorId)
+    .filter((i) => isPast(s, i.date))
+    .reverse();
 
 /** Transient UI feedback, derived only from changes acknowledged by the backend. */
 export type OutingConfirmation =

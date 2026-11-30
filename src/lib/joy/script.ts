@@ -7,7 +7,7 @@ import type { Dict } from "@/i18n/en";
 import { CATEGORY_ICON, type IconName } from "@/components/Icon";
 import { formatTime } from "../format";
 import { activityById, missionById, pendingOffers, userById } from "../selectors";
-import type { Locale, State, User } from "../types";
+import type { Activity, Locale, State, User } from "../types";
 import type { Proposal } from "./proposals";
 
 export interface JoyText {
@@ -32,6 +32,19 @@ export function when(iso: string, now: string, { t, f, locale }: JoyText): strin
 
 function names(s: State, missionId: string, f: Formatters) {
   return f.names(pendingOffers(s, missionId).map((o) => userById(s, o.companionId)?.firstName ?? ""));
+}
+
+export function activityOptionLine(activity: Activity, now: string, x: JoyText): string {
+  return x.t.joy.search.option(x.f.text(activity.title), when(activity.start, now, x), x.f.activityPrice(activity.priceCents));
+}
+
+export function activitySearchReply(activities: readonly Activity[], now: string, x: JoyText): string {
+  const [first, second] = activities;
+  const copy = x.t.joy.search;
+  if (!first) return copy.noMatch;
+  const option = activityOptionLine(first, now, x);
+  if (second) return copy.options(option, activityOptionLine(second, now, x));
+  return first.priceCents === 0 ? copy.onlyFree(option) : copy.onlyPaid(option);
 }
 
 /** One spoken sentence per proposal. */

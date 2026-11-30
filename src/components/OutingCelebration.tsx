@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useI18n } from "@/i18n";
-import { activityById, missionById, type OutingConfirmation } from "@/lib/selectors";
+import { activityById, missionById, userById, type OutingConfirmation } from "@/lib/selectors";
 import { useStore } from "@/lib/store";
 import { Icon } from "./Icon";
 
@@ -26,7 +26,13 @@ function Celebration({ confirmation }: { confirmation: OutingConfirmation }) {
   const activity = activityById(state, confirmation.kind === "activity" ? confirmation.activityId : request?.activityId);
   const title = activity ? f.text(activity.title) : request ? t.outingTypes[request.type] : t.nav.outings;
   const date = confirmation.kind === "activity" ? activity?.start : request?.start;
-  const href = me?.role === "family" && request ? `/family/outings/${request.id}` : "/senior/outings";
+  const familyRegistration = me?.role === "family" && confirmation.kind === "activity";
+  const senior = familyRegistration ? userById(state, confirmation.seniorId) : undefined;
+  const href = familyRegistration
+    ? `/family/activities/${confirmation.activityId}?senior=${encodeURIComponent(confirmation.seniorId)}`
+    : me?.role === "family" && request
+      ? `/family/outings/${request.id}`
+      : "/senior/outings";
 
   useEffect(() => {
     const dialog = ref.current;
@@ -86,9 +92,19 @@ function Celebration({ confirmation }: { confirmation: OutingConfirmation }) {
         </span>
       </div>
       <p className="hand celebration-hand">{t.celebration.eyebrow}</p>
-      <h2 id="celebration-title">{confirmation.kind === "activity" ? t.celebration.joinedTitle : t.celebration.requestTitle}</h2>
+      <h2 id="celebration-title">
+        {senior
+          ? t.family.activityRegistered(senior.firstName)
+          : confirmation.kind === "activity"
+            ? t.celebration.joinedTitle
+            : t.celebration.requestTitle}
+      </h2>
       <p id="celebration-description">
-        {confirmation.kind === "activity" ? t.celebration.joinedDescription : t.celebration.requestDescription}
+        {senior
+          ? t.family.registrationSaved
+          : confirmation.kind === "activity"
+            ? t.celebration.joinedDescription
+            : t.celebration.requestDescription}
       </p>
       <div className="celebration-agenda">
         <p className="celebration-agenda-label">
@@ -106,7 +122,7 @@ function Celebration({ confirmation }: { confirmation: OutingConfirmation }) {
       </div>
       <div className="celebration-actions">
         <button type="button" className="btn btn-block" onClick={openOutings} autoFocus>
-          {me?.role === "family" ? t.celebration.viewRequest : t.celebration.viewOutings}
+          {familyRegistration ? t.family.viewActivity : me?.role === "family" ? t.celebration.viewRequest : t.celebration.viewOutings}
           <Icon name="arrowRight" size={20} />
         </button>
         <button type="button" className="btn btn-ghost btn-block" onClick={dismissOutingConfirmation}>

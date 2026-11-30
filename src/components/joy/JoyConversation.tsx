@@ -173,6 +173,7 @@ export function JoyConversation({
                   <span className="joy-chat-category">
                     {activity ? <Icon name={CATEGORY_ICON[activity.category]} size={17} /> : null}
                     {activity ? t.categories[activity.category] : t.joy.proposalKinds[proposal.kind]}
+                    {activity && proposal.kind === "join" ? ` · ${f.activityPrice(activity.priceCents)}` : null}
                   </span>
                   <strong>{card.title}</strong>
                   {activity ? (

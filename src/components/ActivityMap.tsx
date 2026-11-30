@@ -27,7 +27,17 @@ const SECTOR_POS: Record<SectorId, { x: number; y: number }> = {
   university: { x: 86, y: 14 },
 };
 
-export function ActivityMap({ activities, viewer, featured = false }: { activities: Activity[]; viewer?: User; featured?: boolean }) {
+export function ActivityMap({
+  activities,
+  viewer,
+  featured = false,
+  activityHref,
+}: {
+  activities: Activity[];
+  viewer?: User;
+  featured?: boolean;
+  activityHref?: (id: string) => string;
+}) {
   const { state } = useStore();
   const { t, f } = useI18n();
   const [selected, setSelected] = useState<string | null>(activities[0]?.id ?? null);
@@ -71,7 +81,7 @@ export function ActivityMap({ activities, viewer, featured = false }: { activiti
         ))}
         {home ? (
           <span className="map-home" style={{ left: `${home.x}%`, top: `${home.y}%` }}>
-            <Icon name="home" size={16} /> {t.senior.you}
+            <Icon name="home" size={16} /> {activityHref ? viewer?.firstName : t.senior.you}
           </span>
         ) : null}
         {activities.map((a) => {
@@ -93,7 +103,7 @@ export function ActivityMap({ activities, viewer, featured = false }: { activiti
           );
         })}
       </div>
-      {current ? <ActivityCard activity={current} viewer={viewer} featured={featured} /> : null}
+      {current ? <ActivityCard activity={current} viewer={viewer} featured={featured} activityHref={activityHref} /> : null}
     </div>
   );
 }

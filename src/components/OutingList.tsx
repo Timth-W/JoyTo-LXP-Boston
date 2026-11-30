@@ -12,13 +12,13 @@ import { DateBadge } from "./MobileUI";
 export function OutingList({
   items,
   outingBase,
-  linkActivities = true,
+  activityHref = (id) => `/senior/activities/${id}`,
   featured = false,
   showParticipants = false,
 }: {
   items: OutingItem[];
   outingBase: string;
-  linkActivities?: boolean;
+  activityHref?: (id: string) => string;
   featured?: boolean;
   showParticipants?: boolean;
 }) {
@@ -74,13 +74,9 @@ export function OutingList({
           );
           return (
             <li key={`a-${a.id}`}>
-              {linkActivities ? (
-                <Link className="list-link" href={`/senior/activities/${a.id}`}>
-                  {body}
-                </Link>
-              ) : (
-                <div className="list-link">{body}</div>
-              )}
+              <Link className="list-link" href={activityHref(a.id)}>
+                {body}
+              </Link>
             </li>
           );
         }

@@ -44,7 +44,13 @@ const NAV: Record<Role, NavItem[]> = {
     { href: "/companion/profile", label: "profile", icon: "user" },
   ],
   family: [
-    { href: "/family", label: "home", icon: "home", exact: true, also: ["/family/outings", "/family/book"] },
+    {
+      href: "/family",
+      label: "home",
+      icon: "home",
+      exact: true,
+      also: ["/family/outings", "/family/book", "/family/relatives", "/family/activities"],
+    },
     { href: "/family/payments", label: "payments", icon: "wallet" },
     { href: "/family/profile", label: "profile", icon: "user" },
   ],
@@ -70,6 +76,7 @@ export function AppShell({ role, children }: { role?: Role; children: ReactNode 
   const notificationsRef = useRef<HTMLDivElement>(null);
   const bellRef = useRef<HTMLButtonElement>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [leavingSenior, setLeavingSenior] = useState(false);
   const previousPath = useRef(path);
   const historyPath = useRef<string | null>(null);
   /** True while signing out, so the guard below does not send the user to the login page. */
@@ -169,6 +176,17 @@ export function AppShell({ role, children }: { role?: Role; children: ReactNode 
     }
   }
 
+  async function leaveSenior() {
+    if (leavingSenior) return;
+    setLeavingSenior(true);
+    try {
+      await mutate("leave-senior-account", {});
+      window.location.replace("/family");
+    } catch {
+      setLeavingSenior(false);
+    }
+  }
+
   return (
     <div className="app-frame">
       <a href="#main" className="skip-link">
@@ -232,7 +250,8 @@ export function AppShell({ role, children }: { role?: Role; children: ReactNode 
                     {me.firstName} {me.lastName}
                   </div>
                   <div className="muted small" style={{ overflowWrap: "anywhere" }}>
-                    {t.roles[me.role]} · {me.email}
+                    {t.roles[me.role]}
+                    {me.email ? ` · ${me.email}` : ""}
                   </div>
                 </div>
                 <Link className="menu-item" href={PROFILE_BY_ROLE[me.role]}>
@@ -257,6 +276,14 @@ export function AppShell({ role, children }: { role?: Role; children: ReactNode 
       </header>
 
       <main id="main" className="container app-main">
+        {state.delegatedSenior ? (
+          <div className="notice family-session-banner">
+            <span>{t.family.activeSeniorAccount(me.firstName)}</span>
+            <button type="button" className="link-btn" disabled={leavingSenior} onClick={() => void leaveSenior()}>
+              <Icon name="chevronLeft" size={20} /> {t.family.backToFamily}
+            </button>
+          </div>
+        ) : null}
         {children}
       </main>
 

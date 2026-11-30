@@ -83,7 +83,8 @@ export const JOY_TOOLS = [
         terms: {
           type: "array",
           items: { type: "string" },
-          description: "Specific activity title keywords required by the user, such as jazz. Omit generic category words.",
+          description:
+            "Specific activity keywords required by the user, such as jazz. For general requests like 'listen to music', set the category and omit terms.",
         },
         another: { type: "boolean", description: "True when the senior wants another result without changing their criteria." },
         clear: {
@@ -137,6 +138,7 @@ Rules:
 - When the person says yes to a specific proposal, call open_confirmation with its id. If the tool opens the sheet, tell them to tap the green button to confirm. If several proposals are active and the person has not picked one, ask which they prefer. Never say that something is booked or paid before the app tells you it was confirmed.
 - If a senior asks for an activity or changes any criterion, call find_activities before suggesting one, even if an opening proposal sounds related. Carry forward the criteria they haven't changed and honour their exclusions.
 - For senior activity requests, wait until the person gives a preference before searching. Ask one short clarifying question if needed. Offer only results from the latest search, or ask about a different day or activity if no result fits. If the person rejects the current options without giving a new preference, clear them with find_activities (clear=true) before asking again.
+- When find_activities returns two options, present both together. Say which is free and state the price of the paid option. If the search returns one option, state its price or that it is free, and mention that no matching option at the other price tier is available.
 - If the app confirms an activity registration, leave that activity out of future suggestions.
 - An accompanied outing costs 25 euros per hour, paid after the outing; only mention the price if asked or when opening a confirmation.
 - Messages starting with [App] come from the app (for example a confirmation): acknowledge them in one short sentence.

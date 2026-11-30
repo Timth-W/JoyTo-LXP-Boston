@@ -1,13 +1,15 @@
 import { z } from "zod";
 import {
   acceptOffer,
+  addManagedSenior,
   buyGiftCard,
   cancelMission,
   completeMission,
   companionCancel,
   createMission,
+  createSeniorAccessInvite,
   declineOffer,
-  linkFamily,
+  linkByCode,
   login,
   loginAsDemo,
   logout,
@@ -18,19 +20,29 @@ import {
   sendVisitReport,
   register,
   regenerateInviteCode,
+  setFamilySeniorAccess,
   signUp,
   unregister,
   unlinkFamily,
   updateProfile,
+  updateSeniorHealth,
   withdrawOffer,
 } from "./actions";
-import { CATEGORY_IDS, DAY_KEYS, SECTOR_IDS } from "./constants";
+import { CATEGORY_IDS, DAY_KEYS, HEALTH_RESTRICTIONS_MAX_LENGTH, RELATION_IDS, SECTOR_IDS } from "./constants";
 import { createSeed } from "./seed";
 import type { BackendMutationAction, BackendMutationPayloads } from "./backend-contract";
-import type { Category, SectorId, Slot, State } from "./types";
-import { acceptedOffer, findSeniorByCode, isLinked, missionById, payersFor, userById } from "./selectors";
+import type { Category, Relation, SectorId, Slot, State } from "./types";
+import { acceptedOffer, canManageSenior, isLinked, missionById, payersFor, userById } from "./selectors";
 
 const sector = z.custom<SectorId>((value) => SECTOR_IDS.some((id) => id === value));
+const managedSenior = z
+  .object({
+    firstName: z.string().trim().min(1).max(100),
+    lastName: z.string().trim().min(1).max(100),
+    sector,
+    relation: z.custom<Relation>((value) => RELATION_IDS.some((id) => id === value)),
+  })
+  .strict();
 const profilePatch = z
   .object({
     firstName: z.string().trim().min(1).optional(),
@@ -50,8 +62,13 @@ const ACTIONS: Record<BackendMutationAction, true> = {
   logout: true,
   "reset-demo": true,
   "link-by-code": true,
+  "add-managed-senior": true,
   "unlink-family": true,
   "regenerate-invite-code": true,
+  "set-family-senior-access": true,
+  "create-senior-access-invite": true,
+  "enter-senior-account": true,
+  "leave-senior-account": true,
   register: true,
   unregister: true,
   "create-mission": true,
@@ -66,6 +83,7 @@ const ACTIONS: Record<BackendMutationAction, true> = {
   "rate-mission": true,
   "buy-gift-card": true,
   "update-profile": true,
+  "update-senior-health": true,
   "mark-all-read": true,
   "mark-read": true,
 };
@@ -105,10 +123,11 @@ export function applyBackendAction(
     }
     case "link-by-code": {
       if (actor?.role !== "family" || actor.id !== input.familyId) throw new Error("You cannot link this account.");
-      const senior = findSeniorByCode(state, text(input.code));
-      if (!senior) return "code";
-      const error = linkFamily(state, senior.id, actor.id, text(input.relation) as BackendMutationPayloads["link-by-code"]["relation"]);
-      return error ?? { seniorId: senior.id };
+      return linkByCode(state, actor.id, text(input.code), text(input.relation) as BackendMutationPayloads["link-by-code"]["relation"]);
+    }
+    case "add-managed-senior": {
+      if (actor?.role !== "family") throw new Error("Only a family account can add a loved one.");
+      return addManagedSenior(state, actor.id, managedSenior.parse(input));
     }
     case "unlink-family":
       if (!actorId || actorId !== input.byUserId) throw new Error("You cannot unlink this account.");
@@ -116,6 +135,15 @@ export function applyBackendAction(
     case "regenerate-invite-code":
       if (!actorId || actorId !== input.seniorId) throw new Error("You cannot change this invitation code.");
       return regenerateInviteCode(state, text(input.seniorId));
+    case "set-family-senior-access":
+      if (!actorId || typeof input.granted !== "boolean") throw new Error("You cannot change this access.");
+      return setFamilySeniorAccess(state, actorId, text(input.linkId), input.granted);
+    case "create-senior-access-invite":
+      if (!actorId) throw new Error("You cannot create this invitation.");
+      return createSeniorAccessInvite(state, actorId);
+    case "enter-senior-account":
+    case "leave-senior-account":
+      throw new Error("Account switching requires a browser session.");
     case "register":
     case "unregister": {
       const seniorId = text(input.seniorId);
@@ -186,7 +214,9 @@ export function applyBackendAction(
       return sendVisitReport(state, missionId, actor.id, text(input.summary), input.shareReportWithSenior === true);
     case "rate-mission": {
       const mission = missionById(state, missionId);
-      if (!mission || actor?.id !== mission.seniorId) throw new Error("You cannot review this outing.");
+      if (!mission || (actor?.id !== mission.seniorId && !canManageSenior(state, actor, mission.seniorId))) {
+        throw new Error("You cannot review this outing.");
+      }
       return rateMission(state, missionId, Number(input.rating), text(input.review));
     }
     case "buy-gift-card": {
@@ -196,9 +226,15 @@ export function applyBackendAction(
       }
       return buyGiftCard(state, actor.id, seniorId);
     }
-    case "update-profile":
-      if (!actor || actor.id !== input.userId) throw new Error("You cannot change this profile.");
-      return updateProfile(state, actor.id, profilePatch.parse(input.patch));
+    case "update-profile": {
+      const userId = text(input.userId);
+      if (!actor || (actor.id !== userId && !canManageSenior(state, actor, userId))) throw new Error("You cannot change this profile.");
+      return updateProfile(state, userId, profilePatch.parse(input.patch));
+    }
+    case "update-senior-health": {
+      if (actor?.role !== "senior") throw new Error("You cannot change these health restrictions.");
+      return updateSeniorHealth(state, actor.id, z.string().trim().max(HEALTH_RESTRICTIONS_MAX_LENGTH).parse(input.restrictions));
+    }
     case "mark-all-read":
       if (!actor || actor.id !== input.userId) throw new Error("You cannot change these notifications.");
       return markAllRead(state, actor.id);

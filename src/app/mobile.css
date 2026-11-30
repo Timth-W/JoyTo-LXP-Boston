@@ -150,8 +150,80 @@ html[data-larger-text] body {
   color: var(--muted);
 }
 
-.family-connect {
-  max-width: 760px;
+.family-card-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+}
+.family-setup-choice {
+  cursor: pointer;
+  text-align: start;
+}
+.family-setup-choice strong {
+  color: var(--heading);
+}
+.family-setup-choice[aria-expanded="true"] {
+  border-color: var(--forest);
+}
+.family-back {
+  align-self: flex-start;
+  min-height: 48px;
+}
+.family-context .icon {
+  flex-shrink: 0;
+}
+.family-profile-facts {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.family-profile-facts dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.family-profile-facts dd {
+  margin: 0;
+  color: var(--heading);
+  font-weight: 750;
+}
+.family-profile-slots {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.family-summary-action {
+  align-items: center;
+  color: var(--forest);
+  display: flex;
+  font-weight: 800;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  min-height: 48px;
+  text-align: start;
+}
+.family-summary {
+  position: relative;
+}
+.family-summary-action::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.family-summary-action .icon {
+  flex-shrink: 0;
+}
+.family-session-banner {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.family-session-banner .link-btn {
+  min-height: 48px;
+}
+.senior-access-code {
+  overflow-wrap: anywhere;
 }
 .family-summary .stats {
   margin: 0;

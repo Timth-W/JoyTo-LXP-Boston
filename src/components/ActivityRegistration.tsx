@@ -14,11 +14,13 @@ export function ActivityRegistration({
   viewer,
   via = "catalogue",
   detail = false,
+  onBehalf = false,
 }: {
   activity: Activity;
   viewer?: User;
   via?: "assistant" | "catalogue";
   detail?: boolean;
+  onBehalf?: boolean;
 }) {
   const { state, mutate } = useStore();
   const { t, f } = useI18n();
@@ -38,7 +40,7 @@ export function ActivityRegistration({
       if (action === "register") await mutate("register", { ...payload, via });
       else {
         await mutate("unregister", payload);
-        showToast(t.mobile.leftActivity);
+        showToast(onBehalf ? t.family.activityCancelled(viewer.firstName) : t.mobile.leftActivity);
       }
     } catch {
       // The shared backend notice explains failed requests.
@@ -55,10 +57,10 @@ export function ActivityRegistration({
         ) : mine ? (
           <>
             <span className="badge badge-ok">
-              <Icon name="check" size={17} /> {t.activity.registered}
+              <Icon name="check" size={17} /> {onBehalf ? t.family.activityRegistered(viewer.firstName) : t.activity.registered}
             </span>
             <button type="button" className="btn btn-ghost btn-sm" disabled={pending} onClick={() => setAction("unregister")}>
-              {t.activity.unregister}
+              {onBehalf ? t.family.cancelActivity : t.activity.unregister}
             </button>
           </>
         ) : left > 0 ? (
@@ -68,15 +70,23 @@ export function ActivityRegistration({
             disabled={pending}
             onClick={() => setAction("register")}
           >
-            <Icon name="check" /> {t.activity.imIn}
+            <Icon name="check" /> {onBehalf ? t.family.registerActivity(viewer.firstName) : t.activity.imIn}
           </button>
         ) : (
           <span className="badge badge-danger">{t.activity.full}</span>
         ))}
       {!past && (detail || !mine) ? <span className="muted small">{t.activity.seatsLeft(left)}</span> : null}
-      {action ? (
+      {action && viewer ? (
         <ConfirmAction
-          title={action === "register" ? t.mobile.joinTitle : t.mobile.leaveTitle}
+          title={
+            action === "register"
+              ? onBehalf
+                ? t.family.registerActivity(viewer.firstName)
+                : t.mobile.joinTitle
+              : onBehalf
+                ? t.family.cancelActivity
+                : t.mobile.leaveTitle
+          }
           onCancel={() => setAction(null)}
           onConfirm={() => void submit()}
         >
