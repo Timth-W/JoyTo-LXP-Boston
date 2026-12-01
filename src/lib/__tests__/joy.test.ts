@@ -3,8 +3,10 @@ import { makeFormatters } from "@/i18n";
 import { en } from "@/i18n/en";
 import { fr } from "@/i18n/fr";
 import { register } from "../actions";
-import { joyMoodProposals, joySuggestions, proposalsFor } from "../joy/proposals";
-import { greeting, when } from "../joy/script";
+import { activityTurn, joyTextIntent } from "../ai/activity-intent";
+import { bookingForProposal, joyMoodProposals, joySuggestions, proposalsFor, visitProposal } from "../joy/proposals";
+import { isFallEmergency } from "../joy/safety";
+import { agendaReply, greeting, when } from "../joy/script";
 import { createSeed } from "../seed";
 import { userById } from "../selectors";
 import type { State } from "../types";
@@ -20,7 +22,46 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
+it("recognizes a fall with inability to get up in French and English", () => {
+  expect(isFallEmergency("Je suis tombée, je n’arrive pas à me relever")).toBe(true);
+  expect(isFallEmergency("J'ai fait une chute et je ne peux pas me relever.")).toBe(true);
+  expect(isFallEmergency("I've fallen and I can't get back up.")).toBe(true);
+  expect(isFallEmergency("Je suis tombée hier, je voudrais une balade jeudi.")).toBe(false);
+  expect(isFallEmergency("I can't get up early on Saturday.")).toBe(false);
+});
+
 describe("Joy proposals", () => {
+  it("only suggests outings to family even when there is no legacy outing credit", () => {
+    const s = seed();
+    s.giftCards = [];
+    const sophie = userById(s, "u-sophie")!;
+    expect(joySuggestions(proposalsFor(s, sophie))).toEqual([expect.objectContaining({ kind: "book", seniorId: "u-marie" })]);
+  });
+
+  it("clarifies an unspecified visit and prepares a company visit in the requested week without booking it", () => {
+    const s = seed();
+    s.now = "2026-12-01T15:00";
+    const marie = userById(s, "u-marie")!;
+    expect(joyTextIntent("J’aimerais que quelqu’un vienne jeudi après-midi", [])).toMatchObject({ visit: true, visitPurpose: false });
+    const message = "Réserve une visite pour ma mère la semaine prochaine";
+    expect(joyTextIntent(message, []).visit).toBe(true);
+    const { search } = activityTurn({ message, history: [], today: s.now });
+    const draft = visitProposal(s, marie, search)!;
+    expect(bookingForProposal(s, draft)).toMatchObject({ type: "company", durationMin: 90 });
+    expect(draft.visitStart! >= "2026-12-07" && draft.visitStart! < "2026-12-14").toBe(true);
+    expect(s.missions).toEqual(seed().missions);
+    expect(s.payments).toEqual(seed().payments);
+  });
+
+  it("answers the weekly agenda using only the senior's upcoming reservations", () => {
+    const s = seed();
+    const marie = userById(s, "u-marie")!;
+    expect(joyTextIntent("Qu’est-ce que j’ai de prévu cette semaine ?", []).agenda).toBe(true);
+    expect(agendaReply(s, marie, FR)).toBe("Cette semaine, vous avez Thé et mots croisés, demain à 17 h.");
+    s.now = "2026-12-01T15:00";
+    expect(agendaReply(s, marie, FR)).toBe(FR.t.joy.agenda.empty);
+  });
+
   it("reminds Marie of tomorrow and suggests activities and a companion", () => {
     const s = seed();
     const marie = userById(s, "u-marie")!;

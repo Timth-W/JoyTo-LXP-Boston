@@ -15,7 +15,7 @@ function normalizeState(raw: unknown): State {
   if (!raw || typeof raw !== "object") throw new Error("MySQL app_state payload is invalid.");
   const state = raw as State;
   if (
-    ![3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, STATE_VERSION].includes(state.version) ||
+    ![3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, STATE_VERSION].includes(state.version) ||
     !Array.isArray(state.users) ||
     !Array.isArray(state.activities) ||
     !Array.isArray(state.registrations) ||
@@ -24,9 +24,20 @@ function normalizeState(raw: unknown): State {
     throw new Error("MySQL app_state payload has an unsupported version or shape.");
   }
   if (state.version === STATE_VERSION) return state;
+  const newFields = { version: STATE_VERSION, moodCheckIns: state.moodCheckIns ?? [] };
   const demo = createSeed().activities;
   const demoById = new Map(demo.map((activity) => [activity.id, activity]));
-  const stored = state.activities as (Activity & { demo?: true; paris?: unknown })[];
+  const stored = (state.activities as (Activity & { demo?: true; paris?: unknown })[]).map((activity) =>
+    activity.accompaniedGroup === undefined && demoById.get(activity.id)?.accompaniedGroup
+      ? { ...activity, accompaniedGroup: true }
+      : activity,
+  );
+  if (state.version === 17 || state.version === 18) return { ...state, ...newFields, activities: stored };
+  if (state.version === 15 || state.version === 16) {
+    const existingIds = new Set(stored.map(({ id }) => id));
+    const newDemoActivities = demo.filter(({ id }) => ["a24", "a25", "a26"].includes(id) && !existingIds.has(id));
+    return { ...state, ...newFields, activities: [...stored, ...newDemoActivities] };
+  }
   const imported = new Set(stored.filter((a) => a.paris).map((a) => a.id));
   const activities = stored
     .filter((a) => !imported.has(a.id))
@@ -48,7 +59,7 @@ function normalizeState(raw: unknown): State {
   activities.push(...demo.filter((activity) => !existingIds.has(activity.id)));
   return {
     ...state,
-    version: STATE_VERSION,
+    ...newFields,
     activities,
     missions: state.missions.map((m) => (m.activityId && imported.has(m.activityId) ? { ...m, activityId: null } : m)),
   };

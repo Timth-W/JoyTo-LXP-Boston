@@ -23,7 +23,7 @@ export default function SeniorProfilePage() {
           <ProfileForm user={me} />
           {showHealth || !state.delegatedSenior ? (
             <div className="stack-lg">
-              {showHealth ? <SeniorHealthForm key={me.id} restrictions={me.healthRestrictions} /> : null}
+              {showHealth ? <SeniorHealthForm key={me.id} senior={me} /> : null}
               {state.delegatedSenior ? null : <SeniorFamilyPanel senior={me} />}
             </div>
           ) : null}

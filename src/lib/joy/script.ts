@@ -8,7 +8,7 @@ import { CATEGORY_ICON, type IconName } from "@/components/Icon";
 import { formatTime } from "../format";
 import { activityById, missionById, pendingOffers, userById } from "../selectors";
 import type { Activity, Locale, State, User } from "../types";
-import type { Proposal } from "./proposals";
+import { joyWeekAgenda, type Proposal } from "./proposals";
 
 export interface JoyText {
   t: Dict;
@@ -38,13 +38,28 @@ export function activityOptionLine(activity: Activity, now: string, x: JoyText):
   return x.t.joy.search.option(x.f.text(activity.title), when(activity.start, now, x), x.f.activityPrice(activity.priceCents));
 }
 
-export function activitySearchReply(activities: readonly Activity[], now: string, x: JoyText): string {
+export function activitySearchReply(activities: readonly Activity[], now: string, x: JoyText, accompanied = false): string {
   const [first, second] = activities;
   const copy = x.t.joy.search;
   if (!first) return copy.noMatch;
+  if (accompanied) {
+    const options = activities.map((a) =>
+      copy.option(x.f.text(a.title), when(a.start, now, x), a.priceCents ? copy.admission(x.f.money(a.priceCents)) : copy.freeAdmission),
+    );
+    return copy.withCompanion(x.f.names(options));
+  }
   const option = activityOptionLine(first, now, x);
   if (second) return copy.options(option, activityOptionLine(second, now, x));
   return first.priceCents === 0 ? copy.onlyFree(option) : copy.onlyPaid(option);
+}
+
+export function agendaReply(s: State, senior: User, x: JoyText): string {
+  const agenda = joyWeekAgenda(s, senior).map((outing) => {
+    const activity = outing.kind === "activity" ? outing.activity : activityById(s, outing.mission.activityId);
+    const title = activity ? x.f.text(activity.title) : outing.kind === "mission" ? x.t.outingTypes[outing.mission.type] : "";
+    return x.t.joy.agenda.item(title, when(outing.date, s.now, x));
+  });
+  return agenda.length ? x.t.joy.agenda.planned(x.f.names(agenda)) : x.t.joy.agenda.empty;
 }
 
 /** One spoken sentence per proposal. */
@@ -76,6 +91,7 @@ export function proposalLine(p: Proposal, s: State, viewer: User, x: JoyText): s
     }
     case "book": {
       const a = activityById(s, p.activityId);
+      if (p.visitStart) return t.joy.visit.offer(senior?.firstName ?? "", when(p.visitStart, s.now, x));
       if (forOther) {
         return a
           ? t.joy.line.bookFamily(senior?.firstName ?? "", f.text(a.title), when(a.start, s.now, x))
@@ -87,8 +103,6 @@ export function proposalLine(p: Proposal, s: State, viewer: User, x: JoyText): s
       const m = missionById(s, p.missionId);
       return m ? t.joy.line.mission(userById(s, m.seniorId)?.firstName ?? "", when(m.start, s.now, x)) : "";
     }
-    case "gift":
-      return t.joy.line.gift(senior?.firstName ?? "");
   }
 }
 
@@ -130,8 +144,12 @@ export function proposalCard(p: Proposal, s: State, viewer: User, x: JoyText): P
     case "book": {
       const a = activityById(s, p.activityId);
       return {
-        title: a ? t.joy.card.book : t.joy.card.bookWalk,
-        subtitle: a ? `${f.text(a.title)} · ${when(a.start, s.now, x)}` : (senior?.firstName ?? ""),
+        title: a ? t.joy.card.book : p.visitStart ? t.joy.visit.title : t.joy.card.bookWalk,
+        subtitle: p.visitStart
+          ? `${senior?.firstName ?? ""} · ${when(p.visitStart, s.now, x)}`
+          : a
+            ? `${f.text(a.title)} · ${when(a.start, s.now, x)}`
+            : (senior?.firstName ?? ""),
         action: t.joy.action.book,
         icon: "users",
       };
@@ -145,8 +163,6 @@ export function proposalCard(p: Proposal, s: State, viewer: User, x: JoyText): P
         icon: "heart",
       };
     }
-    case "gift":
-      return { title: t.joy.card.gift, subtitle: senior?.firstName ?? "", action: t.joy.action.gift, icon: "gift" };
   }
 }
 
@@ -180,7 +196,6 @@ export function keywords(p: Proposal, s: State, x: JoyText): string[] {
   if (p.kind === "join") p.mates.forEach(add);
   if (p.kind === "answer") pendingOffers(s, p.missionId).forEach((o) => add(userById(s, o.companionId)?.firstName ?? ""));
   if (p.kind === "book") add(x.t.joy.card.book);
-  if (p.kind === "gift") add(x.t.joy.card.gift);
   if (p.kind === "mission") {
     const m = missionById(s, p.missionId);
     if (m) add(userById(s, m.seniorId)?.firstName ?? "");

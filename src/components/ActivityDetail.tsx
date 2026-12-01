@@ -5,7 +5,7 @@ import { ActivityRegistration } from "@/components/ActivityRegistration";
 import { CategoryLabel } from "@/components/MobileUI";
 import { CATEGORY_ICON, Icon } from "@/components/Icon";
 import { ShareOutingButton } from "@/components/ShareOutingButton";
-import { BackLink, Empty, Person } from "@/components/ui";
+import { BackLink, Badge, Empty, Person } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { activityById, attendees, isPast, isRegistered } from "@/lib/selectors";
 import { useStore } from "@/lib/store";
@@ -47,7 +47,10 @@ export function ActivityDetail({
         <div className="activity-illustration mobile-ui" data-category={a.category} aria-hidden="true">
           <Icon name={CATEGORY_ICON[a.category]} size={76} />
         </div>
-        <CategoryLabel category={a.category} />
+        <div className="row">
+          <CategoryLabel category={a.category} />
+          {a.accompaniedGroup ? <Badge>{t.activity.accompaniedGroup}</Badge> : null}
+        </div>
         <h1>{f.text(a.title)}</h1>
         <p>{f.text(a.description)}</p>
       </header>

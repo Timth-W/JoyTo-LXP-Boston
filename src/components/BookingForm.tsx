@@ -299,7 +299,7 @@ export function BookingForm({
         {price.giftMinutes ? (
           <div className="price-line">
             <span>
-              <Icon name="gift" size={16} /> {t.booking.giftLine(f.duration(price.giftMinutes), f.duration(gift))}
+              <Icon name="wallet" size={16} /> {t.booking.creditLine(f.duration(price.giftMinutes), f.duration(gift))}
             </span>
             <span>− {f.money(price.totalCents - price.cardCents)}</span>
           </div>

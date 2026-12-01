@@ -2,7 +2,6 @@ import { z } from "zod";
 import {
   acceptOffer,
   addManagedSenior,
-  buyGiftCard,
   cancelMission,
   completeMission,
   companionCancel,
@@ -17,6 +16,7 @@ import {
   markRead,
   offerHelp,
   rateMission,
+  recordJoyMood,
   sendVisitReport,
   register,
   regenerateInviteCode,
@@ -95,9 +95,9 @@ const ACTIONS: Record<BackendMutationAction, true> = {
   "complete-mission": true,
   "send-visit-report": true,
   "rate-mission": true,
-  "buy-gift-card": true,
   "update-profile": true,
   "update-senior-health": true,
+  "record-joy-mood": true,
   "mark-all-read": true,
   "mark-read": true,
 };
@@ -116,6 +116,7 @@ export function applyBackendAction(
   input: Record<string, unknown>,
   actorId?: string,
   now = state.now,
+  delegated = false,
 ): unknown {
   const missionId = text(input.missionId);
   const actor = userById(state, actorId);
@@ -235,21 +236,27 @@ export function applyBackendAction(
       }
       return rateMission(state, missionId, Number(input.rating), text(input.review));
     }
-    case "buy-gift-card": {
-      const seniorId = text(input.seniorId);
-      if (actor?.role !== "family" || actor.id !== input.buyerId || !isLinked(state, seniorId, actor.id)) {
-        throw new Error("You cannot buy this gift card.");
-      }
-      return buyGiftCard(state, actor.id, seniorId);
-    }
     case "update-profile": {
       const userId = text(input.userId);
       if (!actor || (actor.id !== userId && !canManageSenior(state, actor, userId))) throw new Error("You cannot change this profile.");
       return updateProfile(state, userId, profilePatch.parse(input.patch));
     }
     case "update-senior-health": {
-      if (actor?.role !== "senior") throw new Error("You cannot change these health restrictions.");
-      return updateSeniorHealth(state, actor.id, z.string().trim().max(HEALTH_RESTRICTIONS_MAX_LENGTH).parse(input.restrictions));
+      const patch = z
+        .object({
+          seniorId: z.string().min(1).optional(),
+          restrictions: z.string().trim().max(HEALTH_RESTRICTIONS_MAX_LENGTH).optional(),
+          shareWithCompanion: z.boolean().optional(),
+        })
+        .refine(({ restrictions, shareWithCompanion }) => restrictions !== undefined || shareWithCompanion !== undefined)
+        .parse(input);
+      return updateSeniorHealth(state, actor, patch.seniorId ?? actor?.id ?? "", patch, delegated);
+    }
+    case "record-joy-mood": {
+      const { checkInId, mood } = z
+        .object({ checkInId: z.string().regex(/^[0-9a-f]{32}$/), mood: z.enum(["good", "okay", "low"]) })
+        .parse(input);
+      return recordJoyMood(state, actor, checkInId, mood, delegated);
     }
     case "mark-all-read":
       if (!actor || actor.id !== input.userId) throw new Error("You cannot change these notifications.");

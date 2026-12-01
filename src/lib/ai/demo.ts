@@ -94,7 +94,9 @@ export function demoAssistant(req: AssistantRequest): ModelResponse {
     return { reply: copy.clarify, intent, suggestions: [], clarification: null, draft: null };
   }
 
-  const list = req.candidates.filter((candidate) => matchesActivitySearch(candidate, search));
+  const list = req.candidates.filter(
+    (candidate) => candidate.seatsLeft > 0 && matchesActivitySearch(candidate, search, req.profile.sector),
+  );
   const { interests, availability } = req.profile;
   const ranked = [...list]
     .sort((a, b) => score(b, intent, interests, availability) - score(a, intent, interests, availability) || a.start.localeCompare(b.start))

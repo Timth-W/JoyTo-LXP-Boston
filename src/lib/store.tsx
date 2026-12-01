@@ -20,6 +20,7 @@ function emptyState(): State {
     offers: [],
     payments: [],
     giftCards: [],
+    moodCheckIns: [],
     notifications: [],
     chats: {},
     seq: 100,
@@ -35,6 +36,7 @@ interface StoreValue {
   clearRequestError: () => void;
   outingConfirmation: OutingConfirmation | null;
   dismissOutingConfirmation: () => void;
+  refresh: () => Promise<void>;
   mutate: <A extends BackendMutationAction>(action: A, payload: BackendMutationPayloads[A]) => Promise<BackendMutationResult<A>>;
   reset: () => Promise<void>;
 }
@@ -42,12 +44,6 @@ interface StoreValue {
 const StoreContext = createContext<StoreValue | null>(null);
 
 async function load(): Promise<State | null> {
-  try {
-    for (const key of ["joyto-state", "joyto-locale", "joyto-active-senior"]) localStorage.removeItem(key);
-  } catch {
-    // The database remains usable when browser storage is disabled.
-  }
-
   try {
     const response = await fetch("/api/backend", { cache: "no-store" });
     if (!response.ok) throw new Error("Backend unavailable");
@@ -73,12 +69,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    try {
+      for (const key of ["joyto-state", "joyto-locale", "joyto-active-senior"]) localStorage.removeItem(key);
+    } catch {
+      // The database remains usable when browser storage is disabled.
+    }
     void (async () => {
       const saved = await load();
       if (saved) commit(saved);
       else setRequestError(true);
       setHydrated(true);
     })();
+  }, [commit]);
+
+  const refresh = useCallback(async () => {
+    const previous = ref.current;
+    const saved = await load();
+    if (
+      saved &&
+      ref.current === previous &&
+      saved.currentUserId === previous.currentUserId &&
+      saved.delegatedSenior === previous.delegatedSenior
+    ) {
+      commit(saved);
+    }
   }, [commit]);
 
   const mutate = useCallback(
@@ -119,6 +133,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         clearRequestError,
         outingConfirmation,
         dismissOutingConfirmation,
+        refresh,
         mutate,
         reset,
       }}

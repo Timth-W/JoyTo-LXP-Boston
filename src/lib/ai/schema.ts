@@ -15,6 +15,7 @@ export const candidateSchema = z.object({
   category: z.enum(CATEGORY_VALUES),
   start: z.string(),
   place: z.string(),
+  sector: z.string().optional(),
   seatsLeft: z.number(),
   attendees: z.array(z.object({ firstName: z.string(), interests: z.array(z.string()) })),
 });

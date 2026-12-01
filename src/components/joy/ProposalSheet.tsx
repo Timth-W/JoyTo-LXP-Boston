@@ -5,12 +5,11 @@
  * This is the only place where Joy's proposals turn into real actions, always after a tap.
  */
 import Link from "next/link";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n";
 import { PRICING } from "@/lib/constants";
-import { addMinutes, toLocalIso, toDate } from "@/lib/format";
 import { isCompatible } from "@/lib/matching";
-import type { Proposal } from "@/lib/joy/proposals";
+import { bookingForProposal, type Proposal } from "@/lib/joy/proposals";
 import { proposalCard, when } from "@/lib/joy/script";
 import { priceFor, splitPayment } from "@/lib/pricing";
 import {
@@ -26,6 +25,7 @@ import {
 } from "@/lib/selectors";
 import { useStore } from "@/lib/store";
 import type { User } from "@/lib/types";
+import { CompanionVerification } from "../CompanionVerification";
 import { Icon } from "../Icon";
 import { Avatar, Person } from "../ui";
 
@@ -34,13 +34,6 @@ export interface Confirmation {
   app: string;
   /** Said by the demo voice, in the user's language. */
   spoken: string;
-}
-
-function defaultStart(now: string) {
-  const d = toDate(now);
-  d.setDate(d.getDate() + 2);
-  d.setHours(14, 30, 0, 0);
-  return toLocalIso(d);
 }
 
 export function ProposalSheet({
@@ -76,6 +69,7 @@ export function ProposalSheet({
   }, [onClose]);
 
   const activity = "activityId" in proposal ? activityById(state, proposal.activityId) : undefined;
+  const booking = proposal.kind === "book" ? bookingForProposal(state, proposal) : undefined;
 
   async function confirmJoin() {
     if (proposal.kind !== "join" || !activity || pending) return;
@@ -90,9 +84,8 @@ export function ProposalSheet({
     }
   }
 
-  async function confirmBook(e: FormEvent) {
-    e.preventDefault();
-    if (proposal.kind !== "book" || !senior || pending) return;
+  async function confirmBook() {
+    if (proposal.kind !== "book" || !senior || !booking || pending) return;
     if (!meetingPoint.trim()) return setError(t.joy.sheet.meetingError);
     setPending(true);
     try {
@@ -101,10 +94,8 @@ export function ProposalSheet({
         bookedById: viewer.id,
         payerId: viewer.id,
         activityId: activity?.id ?? null,
-        type: activity ? "activity" : "walk",
+        ...booking,
         note: "",
-        start: activity ? addMinutes(activity.start, -15) : defaultStart(state.now),
-        durationMin: activity ? 150 : 90,
         sector: activity?.sector ?? senior.sector,
         meetingPoint: meetingPoint.trim(),
         via: "assistant",
@@ -156,14 +147,12 @@ export function ProposalSheet({
     );
   }
 
-  if (proposal.kind === "book" && senior) {
-    const duration = activity ? 150 : 90;
-    const split = splitPayment(duration, giftMinutesLeft(state, senior.id));
-    const start = activity ? addMinutes(activity.start, -15) : defaultStart(state.now);
+  if (booking && senior) {
+    const split = splitPayment(booking.durationMin, giftMinutesLeft(state, senior.id));
     body = (
-      <form id="joy-book" className="stack" onSubmit={confirmBook} noValidate>
+      <div className="stack">
         <p className="sheet-when">
-          {when(start, state.now, x)} · {f.duration(duration)}
+          {when(booking.start, state.now, x)} · {f.duration(booking.durationMin)}
         </p>
         {activity ? <p className="muted">{f.text(activity.title)}</p> : null}
         <div className="field">
@@ -195,7 +184,7 @@ export function ProposalSheet({
           {split.giftMinutes ? (
             <div className="price-line">
               <span>
-                <Icon name="gift" size={16} /> {t.outing.coveredByGift}
+                <Icon name="wallet" size={16} /> {t.outing.coveredByCredit}
               </span>
               <span>− {f.money(split.totalCents - split.cardCents)}</span>
             </div>
@@ -207,10 +196,10 @@ export function ProposalSheet({
           {activity && activity.priceCents > 0 ? <p className="small">{f.activityFee(activity.priceCents)}</p> : null}
           <p className="muted small">{t.booking.cancellationPolicy}</p>
         </div>
-      </form>
+      </div>
     );
     actions = (
-      <button type="submit" form="joy-book" className="btn btn-block" disabled={pending}>
+      <button type="button" onClick={confirmBook} className="btn btn-block" disabled={pending}>
         <Icon name="check" /> {t.joy.sheet.confirmBook}
       </button>
     );
@@ -228,7 +217,7 @@ export function ProposalSheet({
           if (!c) return null;
           return (
             <div key={o.id} className="card card-flat" style={{ padding: 14 }}>
-              <Person user={c} showLastName={false} subtitle={c.companion?.verified ? t.common.verified : t.common.unverified} />
+              <Person user={c} showLastName={false} subtitle={<CompanionVerification user={c} />} />
               {c.bio ? <p className="small">{f.text(c.bio)}</p> : null}
               <button
                 type="button"
@@ -317,28 +306,6 @@ export function ProposalSheet({
         </button>
       );
     }
-  }
-
-  if (proposal.kind === "gift" && senior) {
-    body = (
-      <>
-        <p>{t.family.giftText(f.hours(PRICING.giftCard.minutes), f.money(PRICING.giftCard.priceCents))}</p>
-        <p className="small muted">{t.family.giftBalance(f.hours(giftMinutesLeft(state, senior.id)))}</p>
-      </>
-    );
-    actions = (
-      <button
-        type="button"
-        className="btn btn-block"
-        onClick={() => {
-          void mutate("buy-gift-card", { buyerId: viewer.id, seniorId: senior.id })
-            .then(() => onConfirmed({ app: `The user offered a gift card to ${senior.firstName}.`, spoken: t.joy.ack.gift }))
-            .catch(() => undefined);
-        }}
-      >
-        <Icon name="gift" /> {t.joy.sheet.confirmGift(f.money(PRICING.giftCard.priceCents))}
-      </button>
-    );
   }
 
   return (

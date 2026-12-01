@@ -1,5 +1,6 @@
 "use client";
 
+import { CompanionVerification } from "@/components/CompanionVerification";
 import { ProfileDashboard } from "@/components/ProfileSections";
 import { ProfileForm } from "@/components/ProfileForm";
 import { PageHead } from "@/components/ui";
@@ -14,7 +15,7 @@ export default function CompanionProfilePage() {
     <>
       <ProfileDashboard user={me} />
       <div className="desktop-ui stack-lg">
-        <PageHead title={t.profile.title} />
+        <PageHead title={t.profile.title} action={<CompanionVerification user={me} />} />
         <div style={{ maxWidth: 820 }}>
           <ProfileForm user={me} />
         </div>

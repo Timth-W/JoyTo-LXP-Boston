@@ -4,13 +4,17 @@
  * Actions never write text: notifications store a type and ids, translated at display time.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { DEMO_LATER, DEMO_NOW, PRICING } from "./constants";
+import { DEMO_LATER, DEMO_NOW } from "./constants";
 import { generateInviteCode, normalizeEmail } from "./auth";
+import { weekRange } from "./format";
 import { isCompatible } from "./matching";
 import { cancellationOutcome, splitPayment } from "./pricing";
 import {
   defaultAutoAcceptVerifiedCompanion,
   activityById,
+  canAccessSeniorHealth,
+  canRecordJoyMood,
+  canSetSeniorHealthSharing,
   findSeniorByCode,
   findUserByEmail,
   familyOf,
@@ -25,6 +29,7 @@ import {
 } from "./selectors";
 import type {
   ChatMessage,
+  JoyMood,
   Mission,
   NotificationParams,
   NotificationType,
@@ -488,14 +493,6 @@ export function rateMission(s: State, missionId: string, rating: number, review:
   if (o) notify(s, o.companionId, "newReview", { missionId: m.id, rating: m.rating }, `/companion/missions/${m.id}`);
 }
 
-/* ---------- Gift card ---------- */
-
-export function buyGiftCard(s: State, buyerId: string, seniorId: string) {
-  const { minutes, priceCents } = PRICING.giftCard;
-  s.giftCards.push({ id: nextId(s, "g"), buyerId, seniorId, minutesTotal: minutes, minutesLeft: minutes, priceCents, createdAt: s.now });
-  notify(s, seniorId, "giftReceived", { actorId: buyerId, minutes }, "/senior");
-}
-
 /* ---------- Assistant ---------- */
 
 export function addChatMessage(s: State, seniorId: string, msg: Omit<ChatMessage, "id" | "createdAt">) {
@@ -521,11 +518,49 @@ export function updateProfile(s: State, userId: string, patch: ProfilePatch) {
   if (companionSectors && u.companion) u.companion.sectors = companionSectors;
 }
 
-export function updateSeniorHealth(s: State, seniorId: string, restrictions: string) {
+export function updateSeniorHealth(
+  s: State,
+  actor: User | undefined,
+  seniorId: string,
+  { restrictions, shareWithCompanion }: { restrictions?: string; shareWithCompanion?: boolean },
+  delegated: boolean,
+) {
   const senior = userById(s, seniorId);
-  if (senior?.role !== "senior") throw new Error("You cannot change these health restrictions.");
-  if (restrictions) senior.healthRestrictions = restrictions;
-  else delete senior.healthRestrictions;
+  if (senior?.role !== "senior" || !canSetSeniorHealthSharing(s, actor, seniorId, delegated)) {
+    throw new Error("You cannot change these health settings.");
+  }
+  if (restrictions !== undefined) {
+    if (actor?.id !== seniorId || !canAccessSeniorHealth(actor, delegated)) throw new Error("You cannot change these health restrictions.");
+    if (restrictions) senior.healthRestrictions = restrictions;
+    else delete senior.healthRestrictions;
+  }
+  if (shareWithCompanion !== undefined) senior.shareHealthWithCompanion = shareWithCompanion;
+}
+
+export function recordJoyMood(s: State, actor: User | undefined, id: string, mood: JoyMood, delegated: boolean) {
+  if (!canRecordJoyMood(actor, delegated)) throw new Error("This check-in requires the senior's own account.");
+
+  const checkIn = s.moodCheckIns.find((entry) => entry.seniorId === actor.id && entry.id === id);
+  if (checkIn?.mood === mood) return;
+  if (checkIn) checkIn.mood = mood;
+  else s.moodCheckIns.push({ id, seniorId: actor.id, mood, createdAt: s.now });
+  if (mood !== "low") return;
+
+  const { date, throughDate } = weekRange(s.now);
+  const inWeek = (timestamp: string) => {
+    const day = timestamp.slice(0, 10);
+    return day >= date && day <= throughDate;
+  };
+  if (checkIn && !inWeek(checkIn.createdAt)) return;
+  const lowCount = s.moodCheckIns.filter((entry) => entry.seniorId === actor.id && entry.mood === "low" && inWeek(entry.createdAt)).length;
+  const alreadyNotified = s.notifications.some(
+    (notice) => notice.type === "lowMoodCheckIns" && notice.params.seniorId === actor.id && inWeek(notice.createdAt),
+  );
+  if (lowCount < 2 || alreadyNotified) return;
+
+  for (const relative of familyOf(s, actor.id)) {
+    notify(s, relative.id, "lowMoodCheckIns", { seniorId: actor.id }, `/family/relatives/${actor.id}`);
+  }
 }
 
 export function markAllRead(s: State, userId: string) {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useI18n } from "@/i18n";
 import { notificationText } from "@/lib/notifications";
 import { notificationsFor, unreadCount } from "@/lib/selectors";
@@ -9,10 +9,13 @@ import { useStore } from "@/lib/store";
 import { Icon } from "./Icon";
 
 export function NotificationInbox({ id, onClose, onNavigate }: { id?: string; onClose?: () => void; onNavigate?: (href: string) => void }) {
-  const { state, me, mutate } = useStore();
+  const { state, me, mutate, refresh } = useStore();
   const { t, f } = useI18n();
   const headingId = useId();
   const [marking, setMarking] = useState(false);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
   if (!me) return null;
   const userId = me.id;
   const list = notificationsFor(state, userId);

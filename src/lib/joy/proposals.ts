@@ -3,36 +3,56 @@
  * Built from the data only (no AI, no text): screens and the voice engine turn them into
  * sentences in the user's language. Nothing here books anything: every proposal needs a tap.
  */
-import { daysBetween } from "../format";
-import { rankActivities, rankMissions } from "../matching";
-import {
-  attendees,
-  giftMinutesLeft,
-  isPast,
-  nextCompanionMission,
-  pendingOffers,
-  seniorsOf,
-  upcomingOutings,
-  userById,
-} from "../selectors";
-import type { Activity, Intent, State, User } from "../types";
+import { addMinutes, dateAfter, daysBetween, slotOf, weekRange } from "../format";
+import { matchesActivityTiming, rankActivities, rankMissions, type ActivitySearch } from "../matching";
+import { activityById, attendees, isPast, nextCompanionMission, pendingOffers, seniorsOf, upcomingOutings, userById } from "../selectors";
+import type { Activity, Intent, JoyMood, State, User } from "../types";
 
 export type Proposal =
   /** Sign up to an activity. */
   | { id: string; kind: "join"; seniorId: string; activityId: string; mates: string[] }
   /** Book a paid companion to go to an activity (or for a walk when activityId is null). */
-  | { id: string; kind: "book"; seniorId: string; activityId: string | null }
+  | { id: string; kind: "book"; seniorId: string; activityId: string | null; visitStart?: string }
   /** Companions offered to help: accept one. */
   | { id: string; kind: "answer"; seniorId: string; missionId: string }
   /** Something already planned soon: just a reminder. */
   | { id: string; kind: "upcoming"; seniorId: string; date: string; activityId: string | null; missionId: string | null }
   /** Companion side: an outing looking for someone. */
-  | { id: string; kind: "mission"; missionId: string }
-  /** Family side: offer a gift card. */
-  | { id: string; kind: "gift"; seniorId: string };
+  | { id: string; kind: "mission"; missionId: string };
 
 export type ProposalKind = Proposal["kind"];
-export type JoyMood = "good" | "okay" | "low";
+
+export function joyWeekAgenda(s: State, senior: User) {
+  const week = weekRange(s.now);
+  return upcomingOutings(s, senior.id).filter(
+    (outing) => matchesActivityTiming(outing.date, week) && (outing.kind === "activity" || outing.mission.status === "confirmed"),
+  );
+}
+
+export function visitProposal(s: State, senior: User, timing: ActivitySearch): Extract<Proposal, { kind: "book" }> | undefined {
+  const starts: string[] = [];
+  const firstDate = timing.date && timing.date > s.now.slice(0, 10) ? `${timing.date}T00:00` : s.now;
+  for (let offset = 0; offset < 14; offset++) {
+    const date = dateAfter(firstDate, offset);
+    for (const time of ["10:30", "14:30", "18:30"]) {
+      const start = `${date}T${time}`;
+      if (start > s.now && matchesActivityTiming(start, timing)) starts.push(start);
+    }
+  }
+  const visitStart = starts.find((start) => senior.availability.includes(slotOf(start))) ?? starts[0];
+  return visitStart
+    ? { id: `visit:${senior.id}:${visitStart}`, kind: "book", seniorId: senior.id, activityId: null, visitStart }
+    : undefined;
+}
+
+export function bookingForProposal(s: State, proposal: Extract<Proposal, { kind: "book" }>) {
+  const activity = activityById(s, proposal.activityId);
+  return {
+    type: activity ? ("activity" as const) : proposal.visitStart ? ("company" as const) : ("walk" as const),
+    start: activity ? addMinutes(activity.start, -15) : (proposal.visitStart ?? `${dateAfter(s.now, 2)}T14:30`),
+    durationMin: activity ? 150 : 90,
+  };
+}
 
 const EASY_OUTING_INTENT: Intent = {
   categories: ["coffee", "walk", "gardening"],
@@ -102,7 +122,6 @@ function familyProposals(s: State, family: User, seniorId?: string): Proposal[] 
   }
   const top = rankActivities(s, senior, undefined, 1)[0];
   list.push({ id: `book:${top?.item.id ?? "walk"}`, kind: "book", seniorId: senior.id, activityId: top?.item.id ?? null });
-  if (giftMinutesLeft(s, senior.id) < 120) list.push({ id: `gift:${senior.id}`, kind: "gift", seniorId: senior.id });
   return list.slice(0, MAX);
 }
 
@@ -134,9 +153,15 @@ export function proposalsFor(s: State, user: User, seniorId?: string): Proposal[
 }
 
 /** Upcoming outings can be recalled in conversation. Suggestions offer new actions. */
-export function joySuggestions(proposals: readonly Proposal[], activityIds: readonly string[] | null = null): Proposal[] {
+export function joySuggestions(
+  proposals: readonly Proposal[],
+  activityIds: readonly string[] | null = null,
+  accompanied = false,
+): Proposal[] {
   return proposals.filter((proposal) =>
-    activityIds === null ? proposal.kind !== "upcoming" : proposal.kind === "join" && activityIds.includes(proposal.activityId),
+    activityIds === null
+      ? proposal.kind !== "upcoming"
+      : proposal.kind === (accompanied ? "book" : "join") && proposal.activityId !== null && activityIds.includes(proposal.activityId),
   );
 }
 

@@ -12,7 +12,7 @@ import {
   sessionIdentity,
 } from "../../../lib/backend-session";
 import { toLocalIso } from "../../../lib/format";
-import { canAccessSeniorHealth, currentUser } from "../../../lib/selectors";
+import { currentUser } from "../../../lib/selectors";
 import type { State } from "../../../lib/types";
 
 function record(value: unknown): Record<string, unknown> {
@@ -49,9 +49,6 @@ export async function POST(request: NextRequest) {
       const authenticating = action === "login" || action === "signup" || action === "login-as-demo";
       if (!authenticating && typeof body.actorId === "string" && body.actorId !== actor?.id) throw new Error("The active account changed.");
       if (action === "enter-senior-account") return enterSeniorAccount(state, token, input.seniorId, input.accessCode);
-      if (action === "update-senior-health" && !canAccessSeniorHealth(actor, delegated)) {
-        throw new Error("You cannot change these health restrictions.");
-      }
       if (
         delegated &&
         ["set-family-senior-access", "create-senior-access-invite", "unlink-family", "regenerate-invite-code", "reset-demo"].includes(
@@ -60,7 +57,7 @@ export async function POST(request: NextRequest) {
       ) {
         throw new Error("This action requires the senior to sign in directly.");
       }
-      const result = applyBackendAction(state, action, input, actor?.id, now.toISOString());
+      const result = applyBackendAction(state, action, input, actor?.id, now.toISOString(), delegated);
       if (action === "logout") removeSession(state, token);
 
       const loggedIn = (action === "login" || action === "signup") && record(result).ok === true;

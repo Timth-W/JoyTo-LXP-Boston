@@ -22,6 +22,7 @@ import {
 import { useStore } from "@/lib/store";
 import type { StatusTone } from "@/lib/selectors";
 import type { PaymentStatus, User } from "@/lib/types";
+import { CompanionVerification } from "./CompanionVerification";
 import { Icon } from "./Icon";
 import { ShareOutingButton } from "./ShareOutingButton";
 import { BackLink, Badge, Empty, Interests, PageHead, Person, Stars } from "./ui";
@@ -171,7 +172,7 @@ export function OutingDetail({ missionId, viewer, backHref }: { missionId: strin
               {payment.giftMinutes ? (
                 <div className="price-line">
                   <span>
-                    <Icon name="gift" size={16} /> {t.outing.coveredByGift}
+                    <Icon name="wallet" size={16} /> {t.outing.coveredByCredit}
                   </span>
                   <span>{f.duration(payment.giftMinutes)}</span>
                 </div>
@@ -202,7 +203,7 @@ export function OutingDetail({ missionId, viewer, backHref }: { missionId: strin
                 if (!c) return null;
                 return (
                   <article key={o.id} className="card">
-                    <Person user={c} showLastName={false} subtitle={c.companion?.verified ? t.common.verified : t.common.unverified} />
+                    <Person user={c} showLastName={false} subtitle={<CompanionVerification user={c} />} />
                     {c.bio ? <p>{f.text(c.bio)}</p> : null}
                     <Interests list={c.interests} highlight={senior?.interests} />
                     <div className="card-actions">
@@ -232,7 +233,7 @@ export function OutingDetail({ missionId, viewer, backHref }: { missionId: strin
       {companion && (m.status === "confirmed" || m.status === "done") ? (
         <section className="card card-sage">
           <h2 style={{ fontSize: "1.2rem" }}>{isSenior ? t.outing.yourCompanion : t.outing.companion}</h2>
-          <Person user={companion} showLastName={false} subtitle={companion.companion?.verified ? t.common.verified : undefined} />
+          <Person user={companion} showLastName={false} subtitle={<CompanionVerification user={companion} />} />
           {companion.bio ? <p>{f.text(companion.bio)}</p> : null}
           <Interests list={companion.interests} highlight={senior?.interests} />
         </section>

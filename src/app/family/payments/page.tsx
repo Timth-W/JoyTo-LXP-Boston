@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { JoyToPlusCard } from "@/components/JoyToPlusCard";
 import { Badge, Empty, PageHead } from "@/components/ui";
 import { useI18n } from "@/i18n";
-import { missionById, userById, type StatusTone } from "@/lib/selectors";
+import { missionById, outingPaymentsFor, userById, type StatusTone } from "@/lib/selectors";
 import { useStore } from "@/lib/store";
 import type { PaymentStatus } from "@/lib/types";
 
@@ -13,15 +14,12 @@ export default function FamilyPaymentsPage() {
   const { state, me } = useStore();
   const { t, f } = useI18n();
   if (!me) return null;
-  const payments = state.payments.filter((p) => p.payerId === me.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const cards = state.giftCards.filter((g) => g.buyerId === me.id);
-  const paid =
-    payments.filter((p) => p.status === "captured").reduce((s, p) => s + p.cardCents, 0) + cards.reduce((s, g) => s + g.priceCents, 0);
-  const held = payments.filter((p) => p.status === "authorized").reduce((s, p) => s + p.cardCents, 0);
+  const { payments, paid, held } = outingPaymentsFor(state, me.id);
 
   return (
     <div className="stack-lg">
       <PageHead title={t.family.paymentsTitle} lead={t.family.paymentsLead} />
+      <JoyToPlusCard />
       <div className="stats">
         <div className="card stat">
           <span className="stat-value">{f.money(paid)}</span>
@@ -64,27 +62,6 @@ export default function FamilyPaymentsPage() {
           <Empty icon="wallet">{t.family.noPayments}</Empty>
         )}
       </section>
-
-      {cards.length ? (
-        <section className="stack">
-          <h2>{t.family.giftCards}</h2>
-          <ul className="list card" style={{ paddingBlock: 4 }}>
-            {cards.map((g) => (
-              <li key={g.id}>
-                <span className="list-body">
-                  <span className="list-title" style={{ display: "block" }}>
-                    {f.hours(g.minutesTotal)} · {userById(state, g.seniorId)?.firstName}
-                  </span>
-                  <span className="muted small">
-                    {f.short(g.createdAt)} · {t.family.giftBalance(f.hours(g.minutesLeft))}
-                  </span>
-                </span>
-                <strong style={{ color: "var(--navy)" }}>{f.money(g.priceCents)}</strong>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
     </div>
   );
 }

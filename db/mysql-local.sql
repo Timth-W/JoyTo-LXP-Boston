@@ -18,6 +18,7 @@ CREATE TABLE users (
   bio_en TEXT NOT NULL,
   bio_fr TEXT NOT NULL,
   health_restrictions VARCHAR(500),
+  share_health_with_companion BOOLEAN NOT NULL DEFAULT FALSE,
   sector ENUM('gardens', 'centre', 'station', 'university') NOT NULL,
   interests JSON NOT NULL DEFAULT ('[]'),
   availability JSON NOT NULL DEFAULT ('[]'),
@@ -29,6 +30,7 @@ CREATE TABLE users (
   demo TINYINT(1) NOT NULL DEFAULT 0,
   CHECK (invite_code IS NULL OR role = 'senior'),
   CHECK (health_restrictions IS NULL OR role = 'senior'),
+  CHECK (NOT share_health_with_companion OR role = 'senior'),
   CHECK ((managed AND role = 'senior' AND email IS NULL AND password_hash IS NULL AND invite_code IS NULL)
       OR (NOT managed AND email IS NOT NULL AND password_hash IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -53,6 +55,16 @@ CREATE TABLE family_links (
   CONSTRAINT fk_family_links_family FOREIGN KEY (family_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE mood_check_ins (
+  senior_id VARCHAR(64) NOT NULL,
+  id CHAR(32) NOT NULL,
+  mood ENUM('good', 'okay', 'low') NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (senior_id, id),
+  KEY idx_mood_check_ins_senior_created (senior_id, created_at DESC),
+  CONSTRAINT fk_mood_check_ins_senior FOREIGN KEY (senior_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE activities (
   id VARCHAR(64) PRIMARY KEY,
   title_en VARCHAR(255) NOT NULL,
@@ -65,6 +77,7 @@ CREATE TABLE activities (
   place_fr VARCHAR(255) NOT NULL,
   sector ENUM('gardens', 'centre', 'station', 'university') NOT NULL,
   capacity INT NOT NULL CHECK (capacity > 0),
+  accompanied_group BOOLEAN NOT NULL DEFAULT FALSE,
   price_cents INT NOT NULL DEFAULT 0 CHECK (price_cents >= 0),
   organizer_en VARCHAR(255) NOT NULL,
   organizer_fr VARCHAR(255) NOT NULL,
@@ -266,6 +279,8 @@ INSERT INTO activities (
   ('a21', 'Piano and cello recital', 'Récital de piano et violoncelle', 'Listen to a 45-minute recital of piano and cello duets. Seating is provided.', 'Écoutez 45 minutes de duos de piano et de violoncelle. Des places assises sont prévues.', 'music', '2026-12-11 16:00:00', 'Conservatoire Darius Milhaud, 2 impasse Vandal, Paris 14e', 'Conservatoire Darius Milhaud, 2 impasse Vandal, Paris 14e', 'gardens', 24, 1200, 'Gardens music society', 'Société musicale des Jardins', NULL, NULL, 10.00, 72.00),
   ('a22', 'Guided heritage walk', 'Balade guidée du patrimoine', 'Discover local landmarks on a flat route with frequent stops. The price includes the guided tour.', 'Découvrez les lieux historiques du quartier sur un parcours plat, avec des pauses régulières. Le tarif comprend la visite guidée.', 'walk', '2026-12-14 10:30:00', 'Place des Vosges, Paris 4e', 'Place des Vosges, Paris 4e', 'centre', 12, 900, 'Local heritage association', 'Association du patrimoine local', NULL, NULL, 74.00, 29.00),
   ('a23', 'Coffee and pastry tasting', 'Dégustation de cafés et de pâtisseries', 'Try two coffees and a selection of small pastries. Decaffeinated coffee is available.', 'Goûtez deux cafés et un assortiment de petites pâtisseries. Du café décaféiné est disponible.', 'coffee', '2026-12-15 15:00:00', 'Café near Place des Vosges, Paris 4e', 'Café près de la place des Vosges, Paris 4e', 'centre', 10, 850, 'Market Café', 'Café du Marché', NULL, NULL, 81.00, 37.00);
+
+UPDATE activities SET accompanied_group = TRUE WHERE id IN ('a22', 'a24');
 
 INSERT INTO registrations (id, activity_id, senior_id, via, created_at) VALUES
   ('r1', 'a0', 'u-marie', 'catalogue', '2026-10-02 09:00:00'),

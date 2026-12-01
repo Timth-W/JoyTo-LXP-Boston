@@ -61,7 +61,12 @@ export async function POST(request: Request) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (apiKey) {
     const { search } = activityTurn(req);
-    const scoped = { ...req, candidates: req.candidates.filter((candidate) => matchesActivitySearch(candidate, search)) };
+    const scoped = {
+      ...req,
+      candidates: req.candidates.filter(
+        (candidate) => candidate.seatsLeft > 0 && matchesActivitySearch(candidate, search, req.profile.sector),
+      ),
+    };
     try {
       if (scoped.candidates.length) {
         const proposed = await callModel(scoped, apiKey, search);

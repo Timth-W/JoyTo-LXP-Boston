@@ -1,5 +1,5 @@
 import type { AuthError, ManagedSeniorInput, NewMission, ProfilePatch, SignUpInput } from "./actions";
-import type { Relation } from "./types";
+import type { JoyMood, Relation } from "./types";
 
 export interface BackendMutationPayloads {
   login: { email: string; passwordHash: string };
@@ -27,9 +27,11 @@ export interface BackendMutationPayloads {
   "complete-mission": { missionId: string };
   "send-visit-report": { missionId: string; summary: string; shareReportWithSenior: boolean };
   "rate-mission": { missionId: string; rating: number; review: string };
-  "buy-gift-card": { buyerId: string; seniorId: string };
   "update-profile": { userId: string; patch: ProfilePatch };
-  "update-senior-health": { restrictions: string };
+  "update-senior-health":
+    | { seniorId?: string; restrictions: string; shareWithCompanion?: boolean }
+    | { seniorId: string; shareWithCompanion: boolean };
+  "record-joy-mood": { checkInId: string; mood: JoyMood };
   "mark-all-read": { userId: string };
   "mark-read": { id: string };
 }

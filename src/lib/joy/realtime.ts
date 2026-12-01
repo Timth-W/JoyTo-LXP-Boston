@@ -12,6 +12,7 @@ export const REALTIME_VOICE = process.env.OPENAI_REALTIME_VOICE || "marin";
 
 const searchDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const activityPreferencesSchema = z.object({
+  nearby: z.boolean().optional(),
   categories: z.array(z.enum(CATEGORY_VALUES)).max(7).optional(),
   excludedCategories: z.array(z.enum(CATEGORY_VALUES)).max(7).optional(),
   days: z.array(z.enum(DAY_VALUES)).max(7).optional(),
@@ -72,6 +73,7 @@ export const JOY_TOOLS = [
       type: "object",
       properties: {
         categories: { type: "array", items: { type: "string", enum: CATEGORY_VALUES } },
+        nearby: { type: "boolean", description: "True if the user only wants activities in their own neighbourhood." },
         excludedCategories: { type: "array", items: { type: "string", enum: CATEGORY_VALUES } },
         days: { type: "array", items: { type: "string", enum: DAY_VALUES } },
         excludedDays: { type: "array", items: { type: "string", enum: DAY_VALUES } },

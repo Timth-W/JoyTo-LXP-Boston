@@ -14,6 +14,7 @@ create type mission_status  as enum ('open', 'confirmed', 'done', 'cancelled');
 create type offer_status    as enum ('pending', 'accepted', 'declined', 'withdrawn');
 create type payment_status  as enum ('authorized', 'captured', 'refunded');
 create type booking_source  as enum ('assistant', 'manual', 'catalogue');
+create type joy_mood        as enum ('good', 'okay', 'low');
 
 -- Account profiles use auth.users.id. Family-managed senior records have no auth identity.
 create table profiles (
@@ -25,6 +26,7 @@ create table profiles (
   last_name      text not null,
   bio            text not null default '',
   health_restrictions varchar(500),
+  share_health_with_companion boolean not null default false,
   sector         sector_id not null,
   interests      category[] not null default '{}',
   availability   text[] not null default '{}',          -- slots such as 'sat-pm'
@@ -35,6 +37,7 @@ create table profiles (
   created_at     timestamptz not null default now(),
   constraint invite_code_only_for_seniors check (invite_code is null or role = 'senior'),
   constraint health_restrictions_only_for_seniors check (health_restrictions is null or role = 'senior'),
+  constraint health_sharing_only_for_seniors check (not share_health_with_companion or role = 'senior'),
   constraint managed_senior_identity check (
     (managed and role = 'senior' and email is null and invite_code is null)
     or (not managed and email is not null)
@@ -60,6 +63,17 @@ create table family_links (
   unique (senior_id, family_id)
 );
 
+-- Individual mood entries are accessed only by the backend.
+create table mood_check_ins (
+  senior_id      uuid not null references profiles(id) on delete cascade,
+  id             char(32) not null,
+  mood           joy_mood not null,
+  created_at     timestamptz not null default now(),
+  primary key (senior_id, id)
+);
+create index mood_check_ins_by_senior on mood_check_ins(senior_id, created_at desc);
+alter table mood_check_ins enable row level security;
+
 create table activities (
   id             uuid primary key default gen_random_uuid(),
   title_en       text not null,
@@ -71,6 +85,7 @@ create table activities (
   place          text not null,
   sector         sector_id not null,
   capacity       int not null check (capacity > 0),
+  accompanied_group boolean not null default false,
   price_cents    int not null default 0 check (price_cents >= 0),
   organizer      text not null,
   latitude       double precision,

@@ -74,8 +74,9 @@ export function ActivityCard({
         ) : null}
       </div>
       {featured ? metadata : null}
-      <div>
+      <div className="row">
         <span className="badge">{f.activityPrice(activity.priceCents)}</span>
+        {activity.accompaniedGroup ? <span className="badge">{t.activity.accompaniedGroup}</span> : null}
       </div>
 
       {others.length ? (

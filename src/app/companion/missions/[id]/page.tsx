@@ -200,6 +200,12 @@ export default function CompanionMissionPage() {
               <p className="row" style={{ gap: 8, alignItems: "flex-start", flexWrap: "nowrap" }}>
                 <Icon name="pin" /> <span>{v.meetingPoint}</span>
               </p>
+              {v.seniorHealthRestrictions ? (
+                <div className="stack-sm">
+                  <span className="label">{t.profile.healthNotes}</span>
+                  <p className="outing-accommodation-notes">{v.seniorHealthRestrictions}</p>
+                </div>
+              ) : null}
             </div>
           ) : (
             <p className="muted">{t.companion.locked}</p>

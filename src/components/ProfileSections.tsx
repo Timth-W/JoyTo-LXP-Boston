@@ -6,6 +6,7 @@ import { canAccessSeniorHealth } from "@/lib/selectors";
 import { useStore } from "@/lib/store";
 import type { User } from "@/lib/types";
 import { AccessibilityPreferences } from "./AccessibilityPreferences";
+import { CompanionVerification } from "./CompanionVerification";
 import { FamilySeniorsPanel, SeniorFamilyPanel } from "./FamilyLinks";
 import type { IconName } from "./Icon";
 import { ProfileMenuItem } from "./MobileUI";
@@ -43,15 +44,16 @@ export function ProfileDashboard({ user, familyHref }: { user: User; familyHref?
   const { t } = useI18n();
   const { state } = useStore();
   const sections = useProfileSections(user).filter(
-    ({ id }) => (!familyHref || isProfileDetailsSection(id)) && (!state.delegatedSenior || id !== "family"),
+    ({ id }) => (!familyHref || id === "health" || isProfileDetailsSection(id)) && (!state.delegatedSenior || id !== "family"),
   );
   const title = familyHref ? t.family.seniorProfile(user.firstName) : t.profile.title;
   const href = familyHref ?? `/${user.role}/profile`;
   return (
     <div className={familyHref ? "profile-dashboard stack" : "mobile-ui profile-dashboard"}>
       <h1>{title}</h1>
-      <div className="card">
+      <div className="card stack-sm">
         <Person user={user} size={56} subtitle={t.roles[user.role]} />
+        <CompanionVerification user={user} />
       </div>
       <nav className="card profile-menu" aria-label={title}>
         {sections.map(({ id, label, icon }) => (
@@ -90,7 +92,7 @@ export function ProfileSection() {
       {item.id === "accessibility" ? (
         <AccessibilityPreferences />
       ) : item.id === "health" ? (
-        <SeniorHealthForm key={me.id} restrictions={me.healthRestrictions} showHeading={false} />
+        <SeniorHealthForm key={me.id} senior={me} showHeading={false} />
       ) : item.id === "family" ? (
         me.role === "senior" ? (
           <SeniorFamilyPanel senior={me} />

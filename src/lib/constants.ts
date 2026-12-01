@@ -1,9 +1,10 @@
 import type { Category, DayKey, OutingType, Relation, Role, SectorId } from "./types";
 
 export const APP_NAME = "JoyTo";
-export const STATE_VERSION = 15;
+export const STATE_VERSION = 19;
 export const HEALTH_RESTRICTIONS_MAX_LENGTH = 500;
 export const OUTING_ACCOMMODATIONS_MAX_LENGTH = 300;
+export const ACCOMPANIED_GROUP_MAX_SENIORS = 8;
 
 export const CATEGORY_IDS: Category[] = ["gardening", "cooking", "games", "culture", "walk", "music", "coffee"];
 export const OUTING_TYPE_IDS: OutingType[] = ["activity", "walk", "errands", "company"];
@@ -31,8 +32,7 @@ export const PRICING = {
   /** Share paid to the companion. */
   companionShare: 0.7,
   freeCancellationHours: 24,
-  /** Gift card: 5 hours for 115 €. */
-  giftCard: { minutes: 300, priceCents: 11500 },
+  joyToPlusMonthlyCents: 990,
 } as const;
 
 /** Demo clock: Thursday morning, then Sunday evening to show what happens after an outing. */

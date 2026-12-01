@@ -6,6 +6,7 @@ import {
   acceptedOffer,
   canAccessSeniorHealth,
   canEnterSeniorAccount,
+  canSetSeniorHealthSharing,
   canViewOwnedMission,
   isLinked,
   missionForCompanion,
@@ -94,7 +95,10 @@ export function leaveSeniorAccount(state: State, token: string | undefined) {
   return replaceSession(state, { userId: session.userId, expiresAt: session.expiresAt }, token);
 }
 
-function profileView(user: User, { own = false, linked = false, interests = false, companion = false, health = false } = {}): User {
+function profileView(
+  user: User,
+  { own = false, linked = false, interests = false, companion = false, health = false, healthSharing = false } = {},
+): User {
   const seniorPreferences = linked && user.role === "senior";
   return {
     id: user.id,
@@ -105,6 +109,7 @@ function profileView(user: User, { own = false, linked = false, interests = fals
     passwordHash: "",
     bio: own || companion || (linked && user.managed) ? user.bio : "",
     ...(health && user.healthRestrictions ? { healthRestrictions: user.healthRestrictions } : {}),
+    ...(healthSharing ? { shareHealthWithCompanion: user.shareHealthWithCompanion === true } : {}),
     sector: own || seniorPreferences ? user.sector : "centre",
     interests: own || seniorPreferences || interests || companion ? user.interests : [],
     availability: own || seniorPreferences ? user.availability : [],
@@ -163,6 +168,7 @@ function companionMissionView(state: State, mission: Mission, viewer: User): Mis
     createdAt: "",
     meetingPoint: details.meetingPoint ?? "",
     ...(details.accommodations ? { accommodations: details.accommodations } : {}),
+    ...(details.seniorHealthRestrictions ? { seniorHealthRestrictions: details.seniorHealthRestrictions } : {}),
     seniorLastName: details.seniorLastName ?? undefined,
     visitReport: details.visitReport,
     rating: details.unlocked ? mission.rating : undefined,
@@ -187,6 +193,7 @@ export function backendView(state: State, token: string | undefined): State {
     offers: [],
     payments: [],
     giftCards: [],
+    moodCheckIns: [],
     notifications: [],
     chats: {},
     seq: 0,
@@ -214,7 +221,9 @@ export function backendView(state: State, token: string | undefined): State {
   view.notifications = state.notifications
     .filter(
       (notice) =>
-        notice.userId === viewer.id && (notice.type !== "visitReportReady" || reportMissionIds.has(notice.params.missionId ?? "")),
+        notice.userId === viewer.id &&
+        (notice.type !== "visitReportReady" || reportMissionIds.has(notice.params.missionId ?? "")) &&
+        (notice.type !== "lowMoodCheckIns" || (viewer.role === "family" && linkedIds.has(notice.params.seniorId ?? ""))),
     )
     .map((notice) =>
       companion && !unlockedMissionIds.has(notice.params.missionId ?? "")
@@ -250,7 +259,16 @@ export function backendView(state: State, token: string | undefined): State {
     const interests = seniorProfiles.has(user.id);
     const offered = companionProfiles.has(user.id);
     return own || linked || interests || offered || contacts.has(user.id)
-      ? [profileView(user, { own, linked, interests, companion: offered, health: own && canAccessSeniorHealth(viewer, delegated) })]
+      ? [
+          profileView(user, {
+            own,
+            linked,
+            interests,
+            companion: offered,
+            health: own && canAccessSeniorHealth(viewer, delegated),
+            healthSharing: user.role === "senior" && canSetSeniorHealthSharing(state, viewer, user.id, delegated),
+          }),
+        ]
       : [];
   });
   return view;

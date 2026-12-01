@@ -2,7 +2,7 @@
  * Derived data. Screens never keep their own copy of the data: they read the state through
  * these functions, which keeps every screen in sync after any change.
  */
-import { NO_OUTING_ALERT_DAYS } from "./constants";
+import { ACCOMPANIED_GROUP_MAX_SENIORS, NO_OUTING_ALERT_DAYS } from "./constants";
 import { normalizeEmail, normalizeInviteCode } from "./auth";
 import { daysBetween, toDate, tx } from "./format";
 import type { Activity, Category, FamilyLink, Locale, Mission, Offer, Role, State, User } from "./types";
@@ -13,6 +13,8 @@ export const userById = (s: State, id: string | undefined): User | undefined => 
 export const currentUser = (s: State): User | undefined => userById(s, s.currentUserId ?? undefined);
 export const canAccessSeniorHealth = (user: User | undefined, delegated = false): boolean =>
   user?.role === "senior" && (!delegated || user.managed === true);
+export const canRecordJoyMood = (user: User | undefined, delegated = false): user is User =>
+  user?.role === "senior" && !user.managed && !delegated;
 export const findUserByEmail = (s: State, email: string) => s.users.find((u) => !u.managed && u.email === normalizeEmail(email));
 export const findSeniorByCode = (s: State, code: string) =>
   s.users.find((u) => u.role === "senior" && !u.managed && u.inviteCode === normalizeInviteCode(code));
@@ -29,6 +31,9 @@ export const seniorsOf = (s: State, familyId: string): User[] =>
     .filter((u): u is User => Boolean(u));
 export const isLinked = (s: State, seniorId: string, familyId: string) =>
   s.links.some((l) => l.seniorId === seniorId && l.familyId === familyId);
+
+export const canSetSeniorHealthSharing = (s: State, actor: User | undefined, seniorId: string, delegated = false) =>
+  actor?.role === "family" ? isLinked(s, seniorId, actor.id) : actor?.id === seniorId && canAccessSeniorHealth(actor, delegated);
 
 export const canManageSenior = (s: State, family: User | undefined, seniorId: string) =>
   family?.role === "family" && userById(s, seniorId)?.managed === true && isLinked(s, seniorId, family.id);
@@ -82,7 +87,10 @@ export function catalogueActivities(
     .sort((a, b) => a.start.localeCompare(b.start));
 }
 export const registrationsFor = (s: State, activityId: string) => s.registrations.filter((r) => r.activityId === activityId);
-export const seatsLeft = (s: State, a: Activity) => a.capacity - registrationsFor(s, a.id).length;
+export function seatsLeft(s: State, activity: Activity) {
+  const capacity = activity.accompaniedGroup ? Math.min(activity.capacity, ACCOMPANIED_GROUP_MAX_SENIORS) : activity.capacity;
+  return Math.max(0, capacity - registrationsFor(s, activity.id).length);
+}
 export const isRegistered = (s: State, activityId: string, seniorId: string) =>
   s.registrations.some((r) => r.activityId === activityId && r.seniorId === seniorId);
 export const attendees = (s: State, activityId: string): User[] =>
@@ -93,7 +101,7 @@ export const attendees = (s: State, activityId: string): User[] =>
 /* ---------- Outings ---------- */
 
 /** Extra fields computed for the signed-in companion in the API response. */
-export type MissionView = Mission & { seniorLastName?: string; companionPaymentCaptured?: boolean };
+export type MissionView = Mission & { seniorLastName?: string; seniorHealthRestrictions?: string; companionPaymentCaptured?: boolean };
 
 export const missionById = (s: State, id: string): MissionView | undefined => s.missions.find((m) => m.id === id);
 export const offersFor = (s: State, missionId: string): Offer[] => s.offers.filter((o) => o.missionId === missionId);
@@ -118,6 +126,15 @@ export const companionOf = (s: State, missionId: string): User | undefined => us
 export const paymentFor = (s: State, missionId: string) => s.payments.find((p) => p.missionId === missionId);
 export const giftMinutesLeft = (s: State, seniorId: string) =>
   s.giftCards.filter((g) => g.seniorId === seniorId).reduce((sum, g) => sum + g.minutesLeft, 0);
+
+export function outingPaymentsFor(s: State, payerId: string) {
+  const payments = s.payments.filter((payment) => payment.payerId === payerId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return {
+    payments,
+    paid: payments.filter((payment) => payment.status === "captured").reduce((total, payment) => total + payment.cardCents, 0),
+    held: payments.filter((payment) => payment.status === "authorized").reduce((total, payment) => total + payment.cardCents, 0),
+  };
+}
 
 export const canViewOwnedMission = (s: State, m: Mission, viewerId: string) =>
   [m.seniorId, m.payerId, m.bookedById].includes(viewerId) || isLinked(s, m.seniorId, viewerId);
@@ -184,10 +201,18 @@ export function missionForCompanion(s: State, m: MissionView, companionId: strin
   const senior = userById(s, m.seniorId);
   const st = companionStatus(s, m, companionId);
   const unlocked = st === "confirmed" || st === "done";
-  const { accommodations, ...mission } = m;
+  const { accommodations, seniorHealthRestrictions, ...mission } = m;
+  // The companion's client receives the notes on the mission, while the server reads the senior's current consent.
+  const healthRestrictions =
+    senior?.shareHealthWithCompanion === undefined
+      ? seniorHealthRestrictions
+      : senior.shareHealthWithCompanion
+        ? senior.healthRestrictions
+        : undefined;
   return {
     ...mission,
     ...(unlocked && accommodations?.shareWithCompanion ? { accommodations } : {}),
+    ...(unlocked && healthRestrictions ? { seniorHealthRestrictions: healthRestrictions } : {}),
     visitReport: visitReportFor(s, m, userById(s, companionId)),
     seniorFirstName: senior?.firstName ?? "",
     seniorInterests: senior?.interests ?? [],

@@ -59,6 +59,46 @@ describe("Joy's activity search", () => {
     expect(ids(request("Du blues"))).toEqual([]);
   });
 
+  it("keeps nearby suggestions within the current week and excludes activities already shown after a refusal", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T15:00"));
+    const state = createSeed();
+    const senior = state.users.find(({ id }) => id === "u-marie")!;
+    const message = "Il y a une activité de groupe près de chez moi cette semaine ?";
+    const today = "2026-12-01T15:00";
+    const { search } = activityTurn({ ...request(message), today });
+    expect(search).toMatchObject({ nearby: true, date: "2026-11-30", throughDate: "2026-12-06" });
+    const ranked = rankActivitySearch(state, senior, search);
+    expect(ranked.map(({ item }) => item.id)).toEqual(expect.arrayContaining(["a9", "a16"]));
+    expect(ranked.every(({ item }) => item.sector === senior.sector && item.start < "2026-12-07")).toBe(true);
+    const shown = joyActivityOptions(ranked.map(({ item }) => item)).map(({ id }) => id);
+    const next = activityTurn({ ...request("non", [message]), today });
+    expect(next.understood).toBe(true);
+    const alternatives = rankActivitySearch(state, senior, next.search, undefined, shown);
+    expect(alternatives.length).toBeGreaterThan(0);
+    expect(alternatives.every(({ item }) => !shown.includes(item.id))).toBe(true);
+    state.activities.find(({ id }) => id === "a9")!.capacity = 0;
+    expect(rankActivitySearch(state, senior, search).map(({ item }) => item.id)).not.toContain("a9");
+  });
+
+  it("resolves a spoken date correction and keeps card and museum searches specific", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T15:00"));
+    const state = createSeed();
+    const senior = state.users.find(({ id }) => id === "u-marie")!;
+    const today = "2026-12-01T15:00";
+    const search = (message: string) => activityTurn({ ...request(message), today });
+    const sunday = search("Samedi… non, dimanche matin");
+    expect(sunday.search).toMatchObject({ days: ["sun"], moment: "am", date: "2026-12-06" });
+    expect(rankActivitySearch(state, senior, sunday.search).map(({ item }) => item.id)).toEqual(["a26"]);
+    const cards = search("jeudi aprem qqn pr jouer aux cartes");
+    expect(cards.intent).toMatchObject({ days: ["thu"], moment: "pm", wantsCompanion: true });
+    expect(rankActivitySearch(state, senior, cards.search).map(({ item }) => item.id)).toEqual(["a25"]);
+    const museum = search("Can someone take me to a museum on Saturday?");
+    expect(museum.intent.wantsCompanion).toBe(true);
+    expect(rankActivitySearch(state, senior, museum.search).map(({ item }) => item.id)).toEqual(["a24"]);
+  });
+
   it("asks when the request is vague and does not send older messages or catalogue addresses to the model", () => {
     const req = request("Je ne sais pas", ["Private history text"]);
     expect(demoAssistant(req)).toMatchObject({ reply: "Quel genre d’activité vous ferait plaisir ?", suggestions: [] });

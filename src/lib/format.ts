@@ -19,6 +19,17 @@ export function addMinutes(iso: string, minutes: number): string {
   return toLocalIso(d);
 }
 
+export function dateAfter(iso: string, days: number): string {
+  const date = toDate(iso);
+  date.setDate(date.getDate() + days);
+  return toLocalIso(date).slice(0, 10);
+}
+
+export function weekRange(iso: string, offset = 0) {
+  const monday = 7 * offset - ((toDate(iso).getDay() + 6) % 7);
+  return { date: dateAfter(iso, monday), throughDate: dateAfter(iso, monday + 6) };
+}
+
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function formatTime(iso: string, locale: Locale): string {

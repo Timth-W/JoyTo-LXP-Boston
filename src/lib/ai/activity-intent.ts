@@ -1,5 +1,5 @@
 import { DAY_KEYS, WEEK_ORDER } from "../constants";
-import { toDate, toLocalIso } from "../format";
+import { dateAfter, toDate, toLocalIso, weekRange } from "../format";
 import { normalizeSearchText, type ActivitySearch } from "../matching";
 import type { Category, DayKey, Intent } from "../types";
 import type { AssistantRequest } from "./schema";
@@ -33,14 +33,34 @@ const MOMENTS = {
 
 const TERMS: Partial<Record<Category, RegExp>> = {
   music: /\b(jazz|rock|blues|classi|acousti|symphon|opera|guitar|piano|violin|violon|choir|chorale|singing|sing|chant|concert|recital)\w*/g,
-  games: /\b(scrabble|belote|domino|crossword|mots croises|chess|echecs)\w*/g,
+  games: /\b(scrabble|belote|domino|crossword|mots croises|chess|echecs|card|carte)\w*/g,
   culture: /\b(museum|musee|exhibition|exposition|cinema)\w*/g,
 };
 
 const NEGATED = /\b(?:no|not|without|don't|do not|pas|sans|sauf|except)\b[^,.!?]*$/;
-const CLAUSE = /[,;.!?]+|\b(?:mais|but|plutot|instead|finalement|actually|par contre|je prefere|i prefer|et je|and i)\b/;
+const CLAUSE = /[,;.!?…]+|\b(?:mais|but|plutot|instead|finalement|actually|par contre|je prefere|i prefer|et je|and i)\b/;
+const CORRECTION = /[,;.!?…]+\s*(?:non|no)\b[\s,:]*/;
 const PLACE = /\b(?:au |a la |a l'|dans (?:le|la|les|un|une) |at (?:the|a) |in (?:the|a) )/;
 export const ANOTHER_ACTIVITY = /^(another( one| option| activity)?|next|une autre( activite| proposition)?|la suivante|suivant)$/;
+export const DECLINE_ACTIVITY = /^(no|no thanks|not now|non|non merci|pas maintenant|plus tard)$/;
+const agendaQuestion =
+  /\b(?:what(?:'s| is| do i have) (?:on my (?:calendar|agenda)|planned|scheduled|coming up)|my (?:bookings|reservations|schedule)|(?:j'ai|ai-je|est) de prevu|mes (?:reservations|inscriptions)|mon agenda)\b/;
+const visitRequest =
+  /\b(?:(?:quelqu'un|une personne) (?:vienne|vient|pour venir)|(?:reserve\w*|planifi\w*|organis\w*) (?:une |la )?visite|someone (?:to come|come over)|(?:book|schedule|arrange) (?:a |the )?visit)\b/;
+const visitPurpose = /\b(?:discut\w*|parl\w*|jouer|compagnie|chat|talk|play|company)\b/;
+const normalizeIntentText = (message: string) => normalizeSearchText(message).replace(/[’‘]/g, "'");
+
+export function joyTextIntent(message: string, history: AssistantRequest["history"]) {
+  const text = normalizeIntentText(message);
+  const purpose = visitPurpose.test(text);
+  return {
+    agenda: agendaQuestion.test(text),
+    visit:
+      visitRequest.test(text) ||
+      (purpose && history.some((turn) => turn.from === "user" && visitRequest.test(normalizeIntentText(turn.text)))),
+    visitPurpose: purpose,
+  };
+}
 
 function mentions<T extends string>(items: readonly T[], patterns: Record<T, RegExp>, clauses: string[]) {
   const included = new Set<T>();
@@ -55,12 +75,6 @@ function mentions<T extends string>(items: readonly T[], patterns: Record<T, Reg
     }
   }
   return { included: [...included], excluded: [...excluded] };
-}
-
-function dateAfter(today: string, offset: number): string {
-  const date = toDate(today);
-  date.setDate(date.getDate() + offset);
-  return toLocalIso(date).slice(0, 10);
 }
 
 const MONTHS = [
@@ -109,15 +123,18 @@ function datesIn(clauses: string[], today: string) {
   for (const clause of clauses) {
     const namedDate = calendarDate(clause, today);
     const relative =
-      /\b(apres[ -]demain|day after tomorrow|tomorrow|demain|today|aujourd'hui|tonight|ce soir|this weekend|ce week[ -]?end)\b/.exec(
+      /\b(apres[ -]demain|day after tomorrow|tomorrow|demain|today|aujourd'hui|tonight|ce soir|this weekend|ce week[ -]?end|this week|cette semaine|next week|la semaine prochaine|semaine prochaine)\b/.exec(
         clause,
       );
     if (!namedDate && !relative) continue;
     const phrase = relative?.[0] ?? "";
-    const weekend = /week/.test(phrase);
+    const weekend = /week[ -]?end/.test(phrase);
+    const week = /^(?:this week|cette semaine|next week|(?:la )?semaine prochaine)$/.test(phrase)
+      ? weekRange(today, /next|prochaine/.test(phrase) ? 1 : 0)
+      : undefined;
     const offset = weekend ? (weekday === 0 ? -1 : 6 - weekday) : /after|apres/.test(phrase) ? 2 : /tomorrow|demain/.test(phrase) ? 1 : 0;
-    const first = namedDate?.iso ?? dateAfter(today, offset);
-    const last = !namedDate && weekend ? dateAfter(today, offset + 1) : undefined;
+    const first = namedDate?.iso ?? week?.date ?? dateAfter(today, offset);
+    const last = namedDate ? undefined : (week?.throughDate ?? (weekend ? dateAfter(today, offset + 1) : undefined));
     if (NEGATED.test(clause.slice(0, namedDate?.index ?? relative?.index))) {
       excludedDates.push(first);
       if (last) excludedDates.push(last);
@@ -143,24 +160,36 @@ export function activityTurn({ message, history, today }: Pick<AssistantRequest,
   let understood = false;
   const messages = [...history.filter((entry) => entry.from === "user").map(({ text }) => text), message];
   for (const raw of messages) {
-    const text = normalizeSearchText(raw).replace(/[’‘]/g, "'");
+    const text = normalizeIntentText(raw).replace(/\bqqn pr\b/g, "quelqu'un pour");
+    const command = text
+      .trim()
+      .replace(/[.!?]+$/, "")
+      .trim();
     const clauses = text.split(CLAUSE);
+    const correction = text.split(CORRECTION);
+    const temporal = (correction.at(-1) ?? text).split(CLAUSE);
     const topics = clauses.map((clause) => {
       const main = clause.split(PLACE, 1)[0];
       return Object.values(CATEGORIES).some((pattern) => pattern.test(main)) ? main : clause;
     });
     const categories = mentions(Object.keys(CATEGORIES) as Category[], CATEGORIES, topics);
-    const days = mentions(WEEK_ORDER, DAYS, clauses);
-    const { date, throughDate, excludedDates } = datesIn(clauses, today);
-    const moments = mentions(["am", "pm", "evening"] as const, MOMENTS, clauses);
+    const days = mentions(WEEK_ORDER, DAYS, temporal);
+    const dates = datesIn(temporal, today);
+    const correctedDay = correction.length > 1 && days.included.length === 1 && !search.throughDate ? days.included[0] : undefined;
+    const daysUntilCorrection = correctedDay ? (DAY_KEYS.indexOf(correctedDay) - toDate(today).getDay() + 7) % 7 : 0;
+    const date = dates.date ?? (daysUntilCorrection ? dateAfter(today, daysUntilCorrection) : undefined);
+    const { throughDate, excludedDates } = dates;
+    const moments = mentions(["am", "pm", "evening"] as const, MOMENTS, temporal);
     const moment = moments.included[0];
     const anyDay = /\b(any day|whatever day|n'importe quel jour|peu importe le jour)\b/.test(text);
+    const nearby = /\b(near me|nearby|close to (?:me|home)|pres de chez moi|dans mon quartier|a proximite)\b/.test(text);
+    const anywhere = /\b(anywhere|any (?:area|neighbou?rhood)|n'importe ou|peu importe le quartier)\b/.test(text);
     const anyTime = /\b(any time|anytime|n'importe quelle heure|peu importe l'heure)\b/.test(text);
     const anyCategory = /\b(any activity|peu importe l'activite)\b/.test(text);
     const differentActivity = /\b(anything else|something else|autre chose)\b/.test(text);
     const weekend = !date && !excludedDates.length && /\bweek[ -]?end\b/.test(text);
     const companion =
-      /\b(accompan\w*|someone to (go|come)|go with me|come with me|pick me up|don't dare|accompagn\w*|quelqu'un pour|venir me chercher|avec moi|n'ose pas|pas (toute? )?seule?)\b/.test(
+      /\b(accompan\w*|someone to (go|come|take me)|someone take me|go with me|come with me|pick me up|don't dare|accompagn\w*|quelqu'un (?:pour|vienne|vient)|venir me chercher|avec moi|n'ose pas|pas (toute? )?seule?)\b/.test(
         text,
       );
     const group = /\b(meet people|group\w*|with others|together|rencontr\w*|gens|groupe\w*|ensemble|du monde)\b/.test(text);
@@ -186,14 +215,23 @@ export function activityTurn({ message, history, today }: Pick<AssistantRequest,
     const removedDates = anyDay
       ? []
       : [...new Set([...(search.excludedDates ?? []), ...excludedDates])].filter((removed) => removed !== date && removed !== throughDate);
-    const selectedDays: DayKey[] =
-      anyDay || date ? [] : weekend ? ["sat", "sun"] : days.included.length ? days.included : (search.days ?? []);
+    const selectedDays: DayKey[] = anyDay
+      ? []
+      : weekend
+        ? ["sat", "sun"]
+        : days.included.length
+          ? days.included
+          : date
+            ? []
+            : (search.days ?? []);
     const retainedDate = search.date && !removedDates.includes(search.date) ? search.date : undefined;
+    const activeDate = date ?? (anyDay || weekend || (hasDateChange && !search.throughDate) ? undefined : retainedDate);
     const excludedMoments = anyTime
       ? []
       : [...new Set([...(search.excludedMoments ?? []), ...moments.excluded])].filter((item) => !moments.included.includes(item));
     const retainedMoment = search.moment && !excludedMoments.includes(search.moment) ? search.moment : undefined;
     search = {
+      nearby: anywhere ? false : nearby || search.nearby,
       categories: activeCategories,
       excludedCategories: anyCategory || differentActivity ? categories.excluded : excludedCategories,
       days: selectedDays.filter((day) => !removedDays.includes(day)),
@@ -201,8 +239,8 @@ export function activityTurn({ message, history, today }: Pick<AssistantRequest,
       excludedDates: removedDates,
       moment: anyTime ? undefined : (moment ?? retainedMoment),
       excludedMoments,
-      date: hasDateChange ? date : retainedDate,
-      throughDate: hasDateChange ? throughDate : retainedDate ? search.throughDate : undefined,
+      date: activeDate,
+      throughDate: date ? throughDate : activeDate ? search.throughDate : undefined,
       terms: terms.length ? [...new Set(terms)] : categories.included.length || anyCategory || !activeCategories.length ? [] : search.terms,
     };
     wantsCompanion ||= companion;
@@ -219,17 +257,14 @@ export function activityTurn({ message, history, today }: Pick<AssistantRequest,
         anyDay ||
         anyTime ||
         anyCategory ||
+        nearby ||
+        anywhere ||
         weekend ||
         terms.length ||
         companion ||
         group ||
-        (ANOTHER_ACTIVITY.test(
-          text
-            .trim()
-            .replace(/[.!?]+$/, "")
-            .trim(),
-        ) &&
-          (activeCategories.length || search.days?.length || search.date || search.moment)),
+        ((ANOTHER_ACTIVITY.test(command) || DECLINE_ACTIVITY.test(command)) &&
+          (activeCategories.length || search.days?.length || search.date || search.moment || search.nearby || wantsGroup)),
     );
   }
   const intent: Intent = {

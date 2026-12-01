@@ -51,6 +51,7 @@ const NAV: Record<Role, NavItem[]> = {
       exact: true,
       also: ["/family/outings", "/family/book", "/family/relatives", "/family/activities"],
     },
+    { href: "/family/joy", label: "joy", icon: "sparkle" },
     { href: "/family/payments", label: "payments", icon: "wallet" },
     { href: "/family/profile", label: "profile", icon: "user" },
   ],

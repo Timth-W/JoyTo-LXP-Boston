@@ -30,6 +30,7 @@ export function eligibleActivities(s: State, senior: User): Activity[] {
 }
 
 export interface ActivitySearch {
+  nearby?: boolean;
   categories?: Category[];
   excludedCategories?: Category[];
   days?: DayKey[];
@@ -51,6 +52,7 @@ const TERM_VARIANTS = [
   ["violin", "violon"],
   ["crossword", "mots croises"],
   ["chess", "echecs"],
+  ["card", "carte", "belote"],
   ["museum", "musee"],
   ["exhibition", "exposition"],
   ["classi", "classical", "classique"],
@@ -63,24 +65,32 @@ function matchesSearchTerm(catalogueText: string, term: string): boolean {
   return variants.some((variant) => catalogueText.includes(variant));
 }
 
-export function matchesActivitySearch(
-  activity: { category: Category; start: string; title: string; description?: string },
-  search: ActivitySearch,
-): boolean {
-  const date = activity.start.slice(0, 10);
-  const catalogueText = normalizeSearchText(`${activity.title} ${activity.description ?? ""}`);
-  const day = dayKey(activity.start);
-  const hour = Number(activity.start.slice(11, 13));
+export function matchesActivityTiming(start: string, search: ActivitySearch): boolean {
+  const date = start.slice(0, 10);
+  const day = dayKey(start);
+  const hour = Number(start.slice(11, 13));
   const moment = hour < 12 ? "am" : hour < 18 ? "pm" : "evening";
   return (
-    (!search.categories?.length || search.categories.includes(activity.category)) &&
-    !search.excludedCategories?.includes(activity.category) &&
     (!search.days?.length || search.days.includes(day)) &&
     !search.excludedDays?.includes(day) &&
     (!search.moment || search.moment === moment) &&
     !search.excludedMoments?.includes(moment) &&
     (!search.date || (date >= search.date && date <= (search.throughDate ?? search.date))) &&
-    !search.excludedDates?.includes(date) &&
+    !search.excludedDates?.includes(date)
+  );
+}
+
+export function matchesActivitySearch(
+  activity: { category: Category; start: string; title: string; description?: string; sector?: string },
+  search: ActivitySearch,
+  seniorSector?: string,
+): boolean {
+  const catalogueText = normalizeSearchText(`${activity.title} ${activity.description ?? ""}`);
+  return (
+    (!search.nearby || (seniorSector !== undefined && activity.sector === seniorSector)) &&
+    (!search.categories?.length || search.categories.includes(activity.category)) &&
+    !search.excludedCategories?.includes(activity.category) &&
+    matchesActivityTiming(activity.start, search) &&
     (!search.terms?.length || search.terms.every((term) => matchesSearchTerm(catalogueText, term)))
   );
 }
@@ -103,7 +113,7 @@ export function rankActivitySearch(s: State, senior: User, search: ActivitySearc
     const title = typeof activity.title === "string" ? activity.title : `${activity.title.en} ${activity.title.fr}`;
     const description =
       typeof activity.description === "string" ? activity.description : `${activity.description.en} ${activity.description.fr}`;
-    return !excludedIds.includes(activity.id) && matchesActivitySearch({ ...activity, title, description }, search);
+    return !excludedIds.includes(activity.id) && matchesActivitySearch({ ...activity, title, description }, search, senior.sector);
   });
   return rankEligibleActivities(s, senior, list, limit);
 }

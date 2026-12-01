@@ -6,6 +6,7 @@ import { Icon } from "@/components/Icon";
 import { ProfileForm } from "@/components/ProfileForm";
 import { isProfileDetailsSection, ProfileDashboard, useProfileSections, type ProfileDetailsSection } from "@/components/ProfileSections";
 import { SeniorAccountEntry } from "@/components/SeniorAccountEntry";
+import { SeniorHealthForm } from "@/components/SeniorHealthForm";
 import { BackLink, Empty, Interests, PageHead } from "@/components/ui";
 import { useI18n } from "@/i18n";
 import { canManageSenior, isLinked, userById } from "@/lib/selectors";
@@ -30,7 +31,7 @@ export default function FamilySeniorPage() {
   const canEdit = canManageSenior(state, me, id);
   const [current] = section;
   const item = sections.find(({ id }) => id === current);
-  if (section.length > 1 || (current && current !== "outings" && !isProfileDetailsSection(current))) {
+  if (section.length > 1 || (current && current !== "outings" && current !== "health" && !isProfileDetailsSection(current))) {
     return (
       <Empty icon="alert" action={<BackLink href={base} />}>
         {t.common.notFound}
@@ -57,7 +58,12 @@ export default function FamilySeniorPage() {
         </div>
       ) : null}
       {current === "outings" ? (
-        <FamilySeniorOutings key={senior.id} family={me} senior={senior} />
+        <FamilySeniorOutings key={senior.id} senior={senior} />
+      ) : current === "health" ? (
+        <>
+          <PageHead title={t.profile.healthTitle} />
+          <SeniorHealthForm key={senior.id} senior={senior} showNotes={false} showHeading={false} />
+        </>
       ) : current && isProfileDetailsSection(current) ? (
         <>
           <PageHead title={item?.label} />

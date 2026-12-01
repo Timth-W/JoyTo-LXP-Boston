@@ -10,7 +10,7 @@ import { appStateStore, createBackendStore, parseStatePayload } from "../backend
 import { backendView, createSession, sessionActor, SESSION_COOKIE } from "../backend-session";
 import { toLocalIso } from "../format";
 import { createSeed } from "../seed";
-import { missionById, missionForCompanion, userById } from "../selectors";
+import { missionById, missionForCompanion, registrationsFor, seatsLeft, userById } from "../selectors";
 import type { State } from "../types";
 
 const files: string[] = [];
@@ -72,40 +72,139 @@ describe("server-side state store", () => {
     expect(() => parseStatePayload({ version: -1 })).toThrow(/unsupported version or shape/i);
   });
 
-  it("keeps senior health notes private and allows the senior to edit and clear them", async () => {
+  it("rejects new gift card purchases from older clients", async () => {
+    const state = createSeed();
+    const family = createSession(state, "u-sophie", undefined);
+    const transact = vi.spyOn(appStateStore, "transact").mockImplementation(async (mutator) => ({ result: mutator(state), state }));
+    try {
+      const response = await POST(
+        new NextRequest("http://localhost/api/backend", {
+          method: "POST",
+          headers: { cookie: `${SESSION_COOKIE}=${family}` },
+          body: JSON.stringify({ action: "buy-gift-card", payload: { buyerId: "u-sophie", seniorId: "u-marie" } }),
+        }),
+      );
+      expect(response.status).toBe(400);
+      expect(transact).not.toHaveBeenCalled();
+    } finally {
+      transact.mockRestore();
+    }
+  });
+
+  it("accepts only one of two concurrent registrations for the eighth place in an accompanied group", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "joyto-group-capacity-")), "state.json");
+    files.push(file);
+    const store = createBackendStore(file);
+    const activityId = "a22";
+    await store.transact((state) => {
+      for (let index = 0; index < 7; index++) {
+        const seniorId = `group-senior-${index}`;
+        state.users.push({ ...userById(state, "u-marie")!, id: seniorId });
+        state.registrations.push({ id: `group-registration-${index}`, activityId, seniorId, via: "catalogue" });
+      }
+    });
+
+    const familyEntry = { activityId, seniorId: "u-marie", via: "catalogue" };
+    const joyEntry = { activityId, seniorId: "u-jeanne", via: "assistant" };
+    const registerFor = (payload: typeof familyEntry, actorId: string) =>
+      store.transact((state) => applyBackendAction(state, "register", payload, actorId));
+    const [family, joy] = await Promise.allSettled([registerFor(familyEntry, "u-sophie"), registerFor(joyEntry, "u-jeanne")]);
+    expect(family.status).toBe("fulfilled");
+    expect(joy).toMatchObject({
+      status: "rejected",
+      reason: expect.objectContaining({ message: "This activity is unavailable for registration." }),
+    });
+
+    await registerFor(familyEntry, "u-sophie");
+    const full = await store.load();
+    expect(registrationsFor(full, activityId)).toHaveLength(8);
+    expect(seatsLeft(full, full.activities.find((activity) => activity.id === activityId)!)).toBe(0);
+    await store.transact((state) => applyBackendAction(state, "unregister", familyEntry, "u-sophie"));
+    await registerFor(joyEntry, "u-jeanne");
+    expect(registrationsFor(await store.load(), activityId)).toHaveLength(8);
+  });
+
+  it("keeps smaller capacities and regular activities at their configured limits", () => {
+    const state = createSeed();
+    const group = state.activities.find(({ id }) => id === "a22")!;
+    const regular = state.activities.find(({ id }) => id === "a16")!;
+    expect(seatsLeft(state, group)).toBe(8);
+    group.capacity = 5;
+    expect(seatsLeft(state, group)).toBe(5);
+    expect(seatsLeft(state, regular)).toBe(regular.capacity);
+  });
+
+  it("marks the accompanied demo groups when upgrading without changing existing registrations or check-ins", () => {
+    const seed = createSeed();
+    const legacy = {
+      ...seed,
+      version: 18,
+      activities: seed.activities.map(({ accompaniedGroup: _accompaniedGroup, ...activity }) => activity),
+      moodCheckIns: [{ id: "a".repeat(32), seniorId: "u-marie", mood: "okay" as const, createdAt: seed.now }],
+    };
+    expect(parseStatePayload(legacy)).toEqual({ ...legacy, version: seed.version, activities: seed.activities });
+  });
+
+  it("shares senior health notes only on assigned missions with consent from the senior or linked family", async () => {
     const state = createSeed();
     const senior = createSession(state, "u-marie", undefined);
     const family = createSession(state, "u-sophie", undefined);
     const companion = createSession(state, "u-lea", undefined);
+    const otherCompanion = createSession(state, "u-karim", undefined);
     const delegated = createSession(state, "u-sophie", undefined);
     const link = state.links.find((item) => item.seniorId === "u-marie" && item.familyId === "u-sophie")!;
     link.seniorAccessGranted = true;
     state.sessions!.at(-1)!.actingSeniorId = "u-marie";
     const transact = vi.spyOn(appStateStore, "transact").mockImplementation(async (mutator) => ({ result: mutator(state), state }));
-    const post = (token: string, restrictions: string) =>
+    const post = (token: string, payload: Record<string, unknown>) =>
       POST(
         new NextRequest("http://localhost/api/backend", {
           method: "POST",
           headers: { cookie: `${SESSION_COOKIE}=${token}` },
-          body: JSON.stringify({ action: "update-senior-health", payload: { restrictions } }),
+          body: JSON.stringify({ action: "update-senior-health", payload }),
         }),
       );
     const healthFromView = (token: string | undefined) => userById(backendView(state, token), "u-marie");
+    const mission = missionById(state, "m3")!;
+    const offer = state.offers.find(({ missionId }) => missionId === mission.id)!;
+    const sharing = { seniorId: mission.seniorId, shareWithCompanion: true };
+    const companionView = () => backendView(state, companion);
 
     try {
-      expect((await post(senior, "  Step-free access  ")).ok).toBe(true);
+      expect((await post(senior, { restrictions: "  Step-free access  " })).ok).toBe(true);
       expect(healthFromView(senior)?.healthRestrictions).toBe("Step-free access");
       expect(healthFromView(family)).toBeDefined();
       expect(healthFromView(family)).not.toHaveProperty("healthRestrictions");
       expect(healthFromView(delegated)).not.toHaveProperty("healthRestrictions");
-      expect(JSON.stringify(backendView(state, companion))).not.toContain("Step-free access");
+      expect(healthFromView(family)?.shareHealthWithCompanion).toBe(false);
+      expect(JSON.stringify(companionView())).not.toContain("Step-free access");
       expect(JSON.stringify(backendView(state, undefined))).not.toContain("Step-free access");
-      expect((await post(family, "Changed")).ok).toBe(false);
-      expect((await post(delegated, "Changed")).ok).toBe(false);
-      expect((await post(senior, "x".repeat(501))).ok).toBe(false);
+      expect((await post(family, { ...sharing, restrictions: "Changed" })).ok).toBe(false);
+      expect((await post(delegated, { restrictions: "Changed" })).ok).toBe(false);
+      expect((await post(senior, { restrictions: "x".repeat(501) })).ok).toBe(false);
+      expect((await post(family, { ...sharing, seniorId: "u-jeanne" })).ok).toBe(false);
+      expect((await post(companion, sharing)).ok).toBe(false);
       expect(healthFromView(senior)?.healthRestrictions).toBe("Step-free access");
-      expect((await post(senior, " ")).ok).toBe(true);
+
+      mission.status = "open";
+      offer.status = "pending";
+      expect((await post(family, sharing)).ok).toBe(true);
+      expect(healthFromView(senior)?.shareHealthWithCompanion).toBe(true);
+      expect(healthFromView(family)).not.toHaveProperty("healthRestrictions");
+      expect(JSON.stringify(companionView())).not.toContain("Step-free access");
+
+      applyBackendAction(state, "accept-offer", { offerId: offer.id }, "u-sophie");
+      const assigned = companionView();
+      expect(healthFromView(companion)).not.toHaveProperty("healthRestrictions");
+      expect(missionForCompanion(assigned, missionById(assigned, mission.id)!, "u-lea").seniorHealthRestrictions).toBe("Step-free access");
+      expect(JSON.stringify(backendView(state, otherCompanion))).not.toContain("Step-free access");
+
+      expect((await post(senior, { ...sharing, shareWithCompanion: false })).ok).toBe(true);
+      expect(JSON.stringify(companionView())).not.toContain("Step-free access");
+      expect((await post(senior, sharing)).ok).toBe(true);
+      expect((await post(senior, { restrictions: " " })).ok).toBe(true);
       expect(healthFromView(senior)).not.toHaveProperty("healthRestrictions");
+      expect(JSON.stringify(companionView())).not.toContain("Step-free access");
     } finally {
       transact.mockRestore();
     }
@@ -316,6 +415,87 @@ describe("server-side state store", () => {
     expect(backendView(state, token).payments).toContainEqual(
       expect.objectContaining({ missionId, payerId: familyId, status: "captured" }),
     );
+  });
+
+  it("adds the new Joy catalogue entries to version 16 without changing existing bookings or activities", () => {
+    const seed = createSeed();
+    const newIds = ["a24", "a25", "a26"];
+    const legacy = { ...seed, version: 16, activities: seed.activities.filter(({ id }) => !newIds.includes(id)) };
+    legacy.activities[0] = { ...legacy.activities[0], capacity: 23 };
+    const migrated = parseStatePayload(legacy);
+    expect(migrated).toEqual({
+      ...legacy,
+      version: seed.version,
+      activities: [...legacy.activities, ...seed.activities.filter(({ id }) => newIds.includes(id))],
+    });
+  });
+
+  it("starts an empty mood history when loading a version 17 database", () => {
+    const current = createSeed();
+    const { moodCheckIns: _moodCheckIns, ...legacy } = current;
+    expect(parseStatePayload({ ...legacy, version: 17 })).toEqual(current);
+  });
+
+  it("alerts only linked family after two distinct low moods in a calendar week", () => {
+    const state = createSeed();
+    const seniorId = "u-marie";
+    const familyId = "u-sophie";
+    const family = createSession(state, familyId, undefined);
+    const senior = createSession(state, seniorId, undefined);
+    const companion = createSession(state, "u-lea", undefined);
+    const secondRelative = { ...userById(state, familyId)!, id: "other-relative" };
+    state.users.push(secondRelative, { ...secondRelative, id: "unlinked-family" });
+    state.links.push({ ...state.links[0], id: "second-link", familyId: secondRelative.id });
+    const unlinked = createSession(state, "unlinked-family", undefined);
+    const id = (number: number) => number.toString(16).padStart(32, "0");
+    const record = (number: number, mood: "good" | "okay" | "low") =>
+      applyBackendAction(state, "record-joy-mood", { checkInId: id(number), mood }, seniorId);
+    const notices = (value: State) => value.notifications.filter((notice) => notice.type === "lowMoodCheckIns");
+
+    state.now = "2026-12-05T10:00";
+    record(1, "low");
+    record(1, "low");
+    expect(state.moodCheckIns).toHaveLength(1);
+    record(1, "okay");
+    record(2, "low");
+    record(3, "good");
+    expect(notices(state)).toHaveLength(0);
+
+    state.now = "2026-12-06T10:00";
+    record(3, "low");
+    record(4, "low");
+    expect(notices(state).map(({ userId }) => userId)).toEqual([familyId, secondRelative.id]);
+    expect(backendView(state, family).moodCheckIns).toEqual([]);
+    expect(backendView(state, senior).moodCheckIns).toEqual([]);
+    expect(notices(backendView(state, family))).toMatchObject([{ params: { seniorId }, href: `/family/relatives/${seniorId}` }]);
+    expect(notices(backendView(state, companion))).toEqual([]);
+    expect(notices(backendView(state, unlinked))).toEqual([]);
+
+    state.now = "2026-12-07T10:00";
+    record(5, "low");
+    expect(notices(state)).toHaveLength(2);
+    record(6, "low");
+    expect(notices(state)).toHaveLength(4);
+    state.links = state.links.filter((link) => link.familyId !== familyId);
+    expect(notices(backendView(state, family))).toEqual([]);
+  });
+
+  it("validates check-ins and rejects recording by family, companions, or delegated sessions", () => {
+    const state = createSeed();
+    const payload = { checkInId: "a".repeat(32), mood: "low" };
+    const record = (actorId?: string, delegated = false, input: Record<string, unknown> = payload) =>
+      applyBackendAction(state, "record-joy-mood", input, actorId, state.now, delegated);
+    expect(() => record()).toThrow();
+    expect(() => record("u-sophie")).toThrow();
+    expect(() => record("u-lea")).toThrow();
+    expect(() => record("u-marie", true)).toThrow();
+    expect(() => record("u-marie", false, { ...payload, mood: "unknown" })).toThrow();
+    expect(() => record("u-marie", false, { ...payload, checkInId: "" })).toThrow();
+    expect(state.moodCheckIns).toEqual([]);
+    record("u-marie");
+    expect(parseStatePayload(JSON.stringify(state)).moodCheckIns).toEqual([
+      { id: payload.checkInId, seniorId: "u-marie", mood: "low", createdAt: state.now },
+    ]);
   });
 
   it("adds missing catalogue entries to a version 4 database and preserves existing records", () => {

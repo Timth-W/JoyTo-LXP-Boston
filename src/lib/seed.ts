@@ -188,6 +188,7 @@ export function createDecemberDemoActivities(): Activity[] {
     {
       id: "a22",
       title: { en: "Guided heritage walk", fr: "Balade guidée du patrimoine" },
+      accompaniedGroup: true,
       category: "walk",
       start: "2026-12-14T10:30",
       place: "Place des Vosges, Paris 4e",
@@ -216,6 +217,52 @@ export function createDecemberDemoActivities(): Activity[] {
         fr: "Goûtez deux cafés et un assortiment de petites pâtisseries. Du café décaféiné est disponible.",
       },
       map: { x: 81, y: 37 },
+    },
+    {
+      id: "a24",
+      title: { en: "Saturday museum visit at the Petit Palais", fr: "Visite du musée du Petit Palais" },
+      accompaniedGroup: true,
+      category: "culture",
+      start: "2026-12-05T10:30",
+      place: "Petit Palais, avenue Winston-Churchill, Paris 8e",
+      sector: "gardens",
+      capacity: 12,
+      priceCents: 0,
+      organizer: { en: "Museum friends club", fr: "Club des amis du musée" },
+      description: {
+        en: "A small-group museum visit to discover paintings together, with sitting breaks.",
+        fr: "Une visite du musée en petit groupe pour découvrir des tableaux, avec des pauses assises.",
+      },
+      map: { x: 33, y: 35 },
+    },
+    {
+      id: "a25",
+      title: { en: "Card games at the community centre", fr: "Jeux de cartes au centre de quartier" },
+      category: "games",
+      start: "2026-12-03T15:00",
+      place: "Centre Paris Anim’ Marc Sangnier, 20–24 avenue Marc-Sangnier, Paris 14e",
+      sector: "gardens",
+      capacity: 12,
+      priceCents: 0,
+      organizer: { en: "Gardens community centre", fr: "Maison de quartier des Jardins" },
+      description: {
+        en: "Play belote and other card games in a group. Beginners are welcome.",
+        fr: "Jouez à la belote et à d’autres jeux de cartes en groupe. Les débutants sont les bienvenus.",
+      },
+      map: { x: 18, y: 83 },
+    },
+    {
+      id: "a26",
+      title: { en: "Sunday morning coffee with neighbours", fr: "Café entre voisins le dimanche matin" },
+      category: "coffee",
+      start: "2026-12-06T10:30",
+      place: "Centre Paris Anim’ Marc Sangnier, 20–24 avenue Marc-Sangnier, Paris 14e",
+      sector: "gardens",
+      capacity: 12,
+      priceCents: 0,
+      organizer: { en: "Gardens community centre", fr: "Maison de quartier des Jardins" },
+      description: { en: "Meet neighbours over a cup of coffee.", fr: "Rencontrez vos voisins autour d’un café." },
+      map: { x: 18, y: 83 },
     },
   ];
 }
@@ -602,6 +649,7 @@ export function createSeed(): State {
         createdAt: "2026-11-01T20:00",
       },
     ],
+    moodCheckIns: [],
     notifications: [
       {
         id: "n1",

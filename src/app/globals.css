@@ -1057,6 +1057,10 @@ select.input {
   accent-color: var(--forest);
   flex: none;
 }
+.profile-section .checkbox {
+  align-items: center;
+  min-height: 48px;
+}
 
 /* Radio cards */
 .radio-cards {

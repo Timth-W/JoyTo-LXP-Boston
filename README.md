@@ -61,7 +61,7 @@ L’aperçu local HTTP est destiné aux données de démonstration. Pour tester 
 | --- | --- | --- |
 | Marie | Senior | Joy (rappel de demain 17 h, propositions, oui par la voix puis toucher), carte des activités, code d'invitation `JOY-4821` |
 | Karim, Léa, Tom | Accompagnants | Joy propose les missions, adresse masquée puis débloquée, revenus |
-| Sophie | Famille (fille de Marie) | Joy propose d'organiser une sortie pour Marie, alerte d'isolement, carte cadeau, paiements |
+| Sophie | Famille (fille de Marie) | Joy propose d'organiser une sortie pour Marie, alerte d'isolement, aperçu de JoyTo+ à 9,90 € par mois, paiements |
 
 **Rattacher un proche à un senior** : le senior trouve son code dans *Profile → My family* (ex. `JOY-4821`). Le proche le saisit à l'inscription (rôle *Family*) ou plus tard dans son profil, en précisant le lien (fils, fille, petit-enfant…). Les deux côtés peuvent retirer le lien.
 

@@ -41,6 +41,7 @@ export interface User {
   bio: Text;
   /** Private practical restrictions and accommodations for the senior's outings. */
   healthRestrictions?: string;
+  shareHealthWithCompanion?: boolean;
   sector: SectorId;
   interests: Category[];
   availability: Slot[];
@@ -73,6 +74,8 @@ export interface Activity {
   place: Text;
   sector: SectorId;
   capacity: number;
+  /** The activity is a group outing with one companion. */
+  accompaniedGroup?: boolean;
   /** Admission fee paid to the organizer, in euro cents. Zero means free. */
   priceCents: number;
   organizer: Text;
@@ -156,6 +159,15 @@ export interface GiftCard {
   createdAt: string;
 }
 
+export type JoyMood = "good" | "okay" | "low";
+
+export interface MoodCheckIn {
+  id: string;
+  seniorId: string;
+  mood: JoyMood;
+  createdAt: string;
+}
+
 export type NotificationType =
   | "welcome"
   | "giftReceived"
@@ -176,7 +188,8 @@ export type NotificationType =
   | "seniorRegistered"
   | "familyLinked"
   | "familyConfirmed"
-  | "familyRemoved";
+  | "familyRemoved"
+  | "lowMoodCheckIns";
 
 /** Notifications store ids, not text: names and titles are resolved at display time, in the viewer's language. */
 export interface NotificationParams {
@@ -254,6 +267,8 @@ export interface State {
   offers: Offer[];
   payments: Payment[];
   giftCards: GiftCard[];
+  /** Stored on the server. Client views never include individual check-ins. */
+  moodCheckIns: MoodCheckIn[];
   notifications: Notification[];
   chats: Record<string, ChatMessage[]>;
   seq: number;

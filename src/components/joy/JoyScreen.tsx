@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n";
-import { activityTurn, ANOTHER_ACTIVITY } from "@/lib/ai/activity-intent";
+import { activityTurn, ANOTHER_ACTIVITY, DECLINE_ACTIVITY, joyTextIntent } from "@/lib/ai/activity-intent";
 import { demoAssistant } from "@/lib/ai/demo";
 import type { AssistantRequest, ModelResponse } from "@/lib/ai/schema";
 import { toLocalIso } from "@/lib/format";
@@ -19,15 +19,16 @@ import {
   joyMoodProposals,
   joySuggestions,
   proposalsFor,
-  type JoyMood,
+  visitProposal,
   type Proposal,
 } from "@/lib/joy/proposals";
 import { joyActivitySearchSchema } from "@/lib/joy/realtime";
-import { activityOptionLine, activitySearchReply, greeting, keywords, proposalCard, proposalLine } from "@/lib/joy/script";
+import { isFallEmergency } from "@/lib/joy/safety";
+import { activityOptionLine, activitySearchReply, agendaReply, greeting, keywords, proposalCard, proposalLine } from "@/lib/joy/script";
 import { eligibleActivities, matchesActivitySearch, normalizeSearchText, rankActivitySearch } from "@/lib/matching";
-import { attendees, seatsLeft } from "@/lib/selectors";
+import { activityById, attendees, canRecordJoyMood, seatsLeft, userById } from "@/lib/selectors";
 import { useStore } from "@/lib/store";
-import type { User } from "@/lib/types";
+import type { JoyMood, User } from "@/lib/types";
 import { Icon } from "../Icon";
 import { JoyCheckIn } from "./JoyCheckIn";
 import { JoyConversation } from "./JoyConversation";
@@ -48,34 +49,60 @@ const NO = / (no|nope|not now|later|something else|another|next|non|pas maintena
 const BYE = / (bye|goodbye|stop|that's all|au revoir|a bientot|arrete|c'est tout) /;
 const ACCEPT =
   /^(oui|ouais|yes|yeah|yep|ok|okay|d'accord|volontiers|avec plaisir|sure|why not|pourquoi pas)( (merci|thanks|please|s'il vous plait))?$/;
-const DECLINE = /^(no|no thanks|not now|non|non merci|pas maintenant|plus tard)$/;
 const FIRST = /^(the first( one)?|la premiere|le premier)$/;
 const SECOND = /^(the second( one)?|la deuxieme|la seconde|le deuxieme|le second)$/;
 
 export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: string }) {
-  const { state } = useStore();
+  const { state, mutate } = useStore();
   const { t, f, locale } = useI18n();
   const x = useMemo(() => ({ t, f, locale }), [t, f, locale]);
 
   const [extraIds, setExtraIds] = useState<string[]>([]);
+  const [accompanied, setAccompanied] = useState(false);
+  const [visitDraft, setVisitDraft] = useState<ReturnType<typeof visitProposal>>();
+  const [emergency, setEmergency] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [sheetId, setSheetId] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [showText, setShowText] = useState(false);
   const [intro, setIntro] = useState<JoyMessage | null>(null);
   const [mood, setMood] = useState<JoyMood | null>(null);
+  const [savingMood, setSavingMood] = useState(false);
+  const moodCheckInId = useRef<string>(undefined);
   const textInput = useRef<HTMLInputElement>(null);
   const checkInStart = useRef<HTMLButtonElement>(null);
   const search = useRef<AbortController | null>(null);
   const history = useRef<AssistantRequest["history"]>([]);
   const activityIds = useRef<string[]>([]);
   const seenActivityIds = useRef<string[]>([]);
+  const accompaniedRef = useRef(false);
+  const savesMood = canRecordJoyMood(viewer, state.delegatedSenior);
 
-  const showActivities = useCallback((ids: string[], another = false) => {
+  async function chooseMood(nextMood: JoyMood) {
+    if (savingMood || mood === nextMood) return;
+    if (!savesMood) {
+      setMood(nextMood);
+      return;
+    }
+    moodCheckInId.current ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    setSavingMood(true);
+    try {
+      await mutate("record-joy-mood", { checkInId: moodCheckInId.current, mood: nextMood });
+      setMood(nextMood);
+    } catch {
+      // The shared backend notice explains failed requests.
+    } finally {
+      setSavingMood(false);
+    }
+  }
+
+  const showActivities = useCallback((ids: string[], another = false, withCompanion = false) => {
     activityIds.current = ids;
     seenActivityIds.current = another ? [...seenActivityIds.current, ...ids] : ids;
+    accompaniedRef.current = withCompanion;
+    setAccompanied(withCompanion);
     setExtraIds(ids);
-    setFocusId(ids.length === 1 ? `join:${ids[0]}` : null);
+    setFocusId(ids.length === 1 ? `${withCompanion ? "book" : "join"}:${ids[0]}` : null);
   }, []);
 
   useEffect(() => {
@@ -86,12 +113,18 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
 
   const proposals: Proposal[] = useMemo(() => {
     const base = proposalsFor(state, viewer, seniorId);
+    if (visitDraft) base.unshift(visitDraft);
     if (viewer.role !== "senior") return base;
     const eligible = new Set(eligibleActivities(state, viewer).map((a) => a.id));
-    const extras = extraIds.filter((id) => eligible.has(id)).map((id) => joinProposal(state, viewer, id));
+    const extras = extraIds
+      .filter((id) => eligible.has(id))
+      .map(
+        (id): Proposal =>
+          accompanied ? { id: `book:${id}`, kind: "book", seniorId: viewer.id, activityId: id } : joinProposal(state, viewer, id),
+      );
     const checkIn = mood ? joyMoodProposals(state, viewer, mood) : [];
     return Array.from(new Map([...extras, ...checkIn, ...base].map((proposal) => [proposal.id, proposal])).values());
-  }, [state, viewer, seniorId, extraIds, mood]);
+  }, [state, viewer, seniorId, extraIds, mood, accompanied, visitDraft]);
   const suggestions = useMemo(() => joySuggestions(proposals), [proposals]);
 
   const proposalsRef = useRef(proposals);
@@ -100,8 +133,11 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
   const focusRef = useRef(focusId);
   focusRef.current = focusId;
   const activeSuggestions = useCallback(
-    () => joySuggestions(proposalsRef.current, viewer.role === "senior" ? activityIds.current : null),
-    [viewer.role],
+    () =>
+      visitDraft
+        ? [visitDraft]
+        : joySuggestions(proposalsRef.current, viewer.role === "senior" ? activityIds.current : null, accompaniedRef.current),
+    [viewer.role, visitDraft],
   );
 
   /* ---------- Understanding the person in demo mode (simple rules + the text AI for seniors) ---------- */
@@ -129,7 +165,7 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
         history: history.current,
         candidates: [],
       };
-      const { search: criteria, understood } = activityTurn(body);
+      const { search: criteria, understood, intent } = activityTurn(body);
       const activities = rankActivitySearch(state, viewer, criteria, undefined, another ? seenActivityIds.current : []).map(
         ({ item }) => item,
       );
@@ -141,6 +177,7 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
         category: a.category,
         start: a.start,
         place: f.text(a.place),
+        sector: a.sector,
         seatsLeft: seatsLeft(state, a),
         attendees: attendees(state, a.id).map((p) => ({ firstName: p.firstName, interests: p.interests })),
       }));
@@ -183,8 +220,9 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
       showActivities(
         options.map(({ id }) => id),
         another,
+        intent.wantsCompanion,
       );
-      if (options.length) return activitySearchReply(options, body.today, x);
+      if (options.length) return activitySearchReply(options, body.today, x, intent.wantsCompanion);
       return out.clarification ? `${out.reply} ${out.clarification}` : out.reply;
     },
     [viewer, state, f, locale, showActivities, x],
@@ -192,6 +230,15 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
 
   const respond = useCallback(
     async (said: string): Promise<string | null> => {
+      if (isFallEmergency(said)) {
+        search.current?.abort();
+        showActivities([]);
+        setVisitDraft(undefined);
+        setSheetId(null);
+        setEmergency(true);
+        return t.joy.fallEmergency;
+      }
+      setEmergency(false);
       const n = normalize(said);
       const command = n.trim();
       const list = activeSuggestions();
@@ -200,6 +247,27 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
         window.setTimeout(() => voice.stop(), 3500);
         return t.joy.demo.bye;
       }
+      const intent = joyTextIntent(said, history.current);
+      if (intent.agenda && viewer.role === "senior") {
+        showActivities([]);
+        setVisitDraft(undefined);
+        return agendaReply(state, viewer, x);
+      }
+      if (intent.visit && viewer.role !== "companion") {
+        const previous = history.current;
+        history.current = [...previous, { from: "user" as const, text: said }].slice(-10);
+        showActivities([]);
+        setVisitDraft(undefined);
+        if (viewer.role === "senior" && !intent.visitPurpose) return t.joy.visit.clarify;
+        const senior = viewer.role === "senior" ? viewer : userById(state, seniorId);
+        const timing = activityTurn({ message: said, history: previous, today: state.now }).search;
+        const draft = senior && visitProposal(state, senior, timing);
+        if (!draft) return t.joy.visit.noTime;
+        setVisitDraft(draft);
+        setFocusId(draft.id);
+        if (viewer.role === "family") setSheetId(draft.id);
+        return proposalLine(draft, state, viewer, x);
+      }
       if (viewer.role === "senior") {
         if (ACCEPT.test(command)) {
           const target = focused ?? (list.length === 1 ? list[0] : null);
@@ -207,7 +275,9 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
           setSheetId(target.id);
           return t.joy.demo.confirmPrompt;
         }
-        if (DECLINE.test(command)) {
+        if (DECLINE_ACTIVITY.test(command)) {
+          if (activityIds.current.length) return askTextAssistant(said, true);
+          setVisitDraft(undefined);
           showActivities([]);
           return t.joy.search.clarify;
         }
@@ -219,7 +289,11 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
               ? list[1]
               : list.find(
                   (proposal) =>
-                    normalizeSearchText(proposalCard(proposal, state, viewer, x).title).replace(/[.!?]+$/, "") ===
+                    normalizeSearchText(
+                      proposal.kind === "book" && proposal.activityId
+                        ? f.text(activityById(state, proposal.activityId)?.title ?? "")
+                        : proposalCard(proposal, state, viewer, x).title,
+                    ).replace(/[.!?]+$/, "") ===
                     normalizeSearchText(said)
                       .trim()
                       .replace(/[.!?]+$/, ""),
@@ -228,6 +302,7 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
           setFocusId(selected.id);
           return proposalLine(selected, state, viewer, x);
         }
+        setVisitDraft(undefined);
         return askTextAssistant(said, ANOTHER_ACTIVITY.test(command));
       }
       const match = findMatch(said);
@@ -252,7 +327,7 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
       return t.joy.demo.notUnderstood;
     },
     // `voice` is declared below; it is only used inside a timer, after it exists.
-    [findMatch, askTextAssistant, state, viewer, x, t, showActivities, activeSuggestions],
+    [findMatch, askTextAssistant, state, viewer, x, f, t, seniorId, showActivities, activeSuggestions],
   );
 
   /* ---------- Tool calls from GPT Realtime ---------- */
@@ -319,7 +394,10 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
         : undefined,
       greeting: opening,
       proposals: (viewer.role === "senior"
-        ? [...joySuggestions(proposals, extraIds), ...proposals.filter((proposal) => proposal.kind === "upcoming")]
+        ? [
+            ...(visitDraft ? [visitDraft] : joySuggestions(proposals, extraIds, accompanied)),
+            ...proposals.filter((proposal) => proposal.kind === "upcoming"),
+          ]
         : proposals
       )
         .slice(0, 8)
@@ -328,7 +406,7 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
           return { id: p.id, line: proposalLine(p, state, viewer, x), label: c.title };
         }),
     }),
-    [state, viewer, proposals, x, opening, extraIds],
+    [state, viewer, proposals, x, opening, extraIds, accompanied, visitDraft],
   );
 
   const startVoice = useCallback(() => {
@@ -346,6 +424,7 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
 
   function onConfirmed(c: Confirmation) {
     setSheetId(null);
+    setVisitDraft(undefined);
     voice.notify(c.app, c.spoken);
   }
 
@@ -363,6 +442,10 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
     setIntro(null);
     history.current = [];
     showActivities([]);
+    setVisitDraft(undefined);
+    setEmergency(false);
+    moodCheckInId.current = undefined;
+    setMood(null);
     setShowText(false);
     setText("");
     window.requestAnimationFrame(() => {
@@ -384,7 +467,13 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
   const focusedSuggestion = suggestions.slice(2).find((proposal) => proposal.id === focusId);
   const visibleSuggestions = focusedSuggestion ? [suggestions[0], focusedSuggestion] : suggestions.slice(0, 2);
   const seniorConversation = intro && viewer.role === "senior";
-  const conversationSuggestions = seniorConversation ? joySuggestions(proposals, extraIds) : visibleSuggestions;
+  const conversationSuggestions = emergency
+    ? []
+    : visitDraft
+      ? [visitDraft]
+      : seniorConversation
+        ? joySuggestions(proposals, extraIds, accompanied)
+        : visibleSuggestions;
   const recording =
     voiceSession && (voice.mode === "realtime" ? voice.micOn && voice.status !== "connecting" : voice.status === "listening");
   const canSpeak =
@@ -409,7 +498,16 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
 
   return (
     <div className="joy-page" data-conversation={Boolean(intro)}>
-      <JoyCheckIn mood={mood} ready={voice.ready} startRef={checkInStart} onMood={setMood} onSpeak={startVoice} onWrite={openWriting} />
+      <JoyCheckIn
+        mood={mood}
+        savesMood={savesMood}
+        savingMood={savingMood}
+        ready={voice.ready}
+        startRef={checkInStart}
+        onMood={chooseMood}
+        onSpeak={startVoice}
+        onWrite={openWriting}
+      />
       {intro ? (
         <JoyConversation
           viewer={viewer}
@@ -543,7 +641,7 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
         </p>
       </section>
 
-      {(!seniorConversation || conversationSuggestions.length > 0) && (
+      {!emergency && (!seniorConversation || conversationSuggestions.length > 0) && (
         <section className="joy-suggestions" aria-labelledby="joy-proposals">
           <div className="joy-suggestions-head">
             <div className="stack-sm">
