@@ -419,7 +419,13 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
 
   function openWriting() {
     if (!intro) setIntro({ source: "joy", text: opening, time: Date.now() });
+    voice.write(intro ? undefined : opening);
     setShowText(true);
+  }
+
+  function toggleWriting() {
+    if (showText) setShowText(false);
+    else openWriting();
   }
 
   function onConfirmed(c: Confirmation) {
@@ -523,7 +529,7 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
           recording={recording}
           canSpeak={canSpeak}
           showText={showText}
-          onWrite={() => setShowText(!showText)}
+          onWrite={toggleWriting}
           text={text}
           onText={setText}
           onSubmit={onSubmit}
@@ -574,9 +580,16 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
           {voice.error ? <p className="notice notice-warn small">{voice.error === "mic" ? t.joy.micDenied : t.joy.error}</p> : null}
 
           {!voiceSession ? (
-            <button type="button" className="btn joy-start" onClick={startVoice} disabled={!voice.ready}>
-              <Icon name="mic" /> {t.joy.start}
-            </button>
+            <div className="joy-controls">
+              <button type="button" className="btn joy-start" onClick={startVoice} disabled={!voice.ready}>
+                <Icon name="mic" /> {t.joy.start}
+              </button>
+              {voice.active ? (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={endConversation}>
+                  <Icon name="close" size={20} /> {t.joy.end}
+                </button>
+              ) : null}
+            </div>
           ) : (
             <div className="joy-controls">
               {voice.mode === "demo" && voice.canListen ? (
@@ -600,12 +613,7 @@ export function JoyScreen({ viewer, seniorId }: { viewer: User; seniorId?: strin
             </div>
           )}
 
-          <button
-            type="button"
-            className="link-btn joy-write"
-            aria-expanded={showText}
-            onClick={() => (showText ? setShowText(false) : openWriting())}
-          >
+          <button type="button" className="link-btn joy-write" aria-expanded={showText} onClick={toggleWriting}>
             <Icon name="chat" size={18} /> {t.mobile.typeToJoy}
           </button>
           {showText ? (

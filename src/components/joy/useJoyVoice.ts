@@ -68,6 +68,7 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
   const sessionRun = useRef(0);
   const recognitionRef = useRef<Recognition | null>(null);
   const timerRef = useRef<number | null>(null);
+  const speechRun = useRef(0);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -95,10 +96,16 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
 
   /* ---------- Demo engine (browser voice) ---------- */
 
-  const clearTimer = () => {
+  const clearTimer = useCallback(() => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = null;
-  };
+  }, []);
+
+  const stopSpeaking = useCallback(() => {
+    speechRun.current++;
+    clearTimer();
+    window.speechSynthesis?.cancel();
+  }, [clearTimer]);
 
   const listenOnce = useCallback(() => {
     if (!activeRef.current) return;
@@ -162,22 +169,20 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
     (text: string) => {
       setJoyLine(text);
       appendMessage("joy", text);
-      if (textOnlyRef.current) {
-        setStatus("waiting");
-        return;
-      }
-      clearTimer();
+      stopSpeaking();
+      const run = speechRun.current;
       const done = () => {
+        if (speechRun.current !== run || !activeRef.current) return;
+        speechRun.current++;
         clearTimer();
-        if (!activeRef.current) return;
-        listenOnce();
+        if (textOnlyRef.current) setStatus("waiting");
+        else listenOnce();
       };
       const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
       // Fallback timer in case the browser never signals the end of speech.
       const estimate = Math.min(20_000, 1200 + text.split(/\s+/).length * 380);
       setStatus("speaking");
       if (synth && typeof SpeechSynthesisUtterance !== "undefined") {
-        synth.cancel();
         const u = new SpeechSynthesisUtterance(text);
         u.lang = LANG[locale];
         u.rate = 0.95;
@@ -185,13 +190,35 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
         if (voice) u.voice = voice;
         u.onend = done;
         u.onerror = done;
-        synth.speak(u);
         timerRef.current = window.setTimeout(done, estimate + 4000);
+        synth.speak(u);
+      } else if (textOnlyRef.current) {
+        done();
       } else {
         timerRef.current = window.setTimeout(done, estimate);
       }
     },
-    [locale, listenOnce, appendMessage],
+    [locale, listenOnce, appendMessage, clearTimer, stopSpeaking],
+  );
+
+  const write = useCallback(
+    (greeting?: string) => {
+      setMicEnabled(false);
+      const recognition = recognitionRef.current;
+      recognitionRef.current = null;
+      recognition?.abort();
+      if (!dcRef.current && status !== "connecting") {
+        textOnlyRef.current = true;
+        setTextOnly(true);
+      }
+      if (greeting) {
+        activeRef.current = true;
+        speak(greeting);
+      } else {
+        setStatus((current) => (current === "listening" ? "waiting" : current));
+      }
+    },
+    [setMicEnabled, speak, status],
   );
 
   /* ---------- Realtime engine (GPT Realtime over WebRTC) ---------- */
@@ -207,10 +234,9 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
       sessionRun.current++;
       textOnlyRef.current = false;
       setTextOnly(false);
-      clearTimer();
+      stopSpeaking();
       recognitionRef.current?.abort();
       recognitionRef.current = null;
-      if (typeof window !== "undefined") window.speechSynthesis?.cancel();
       dcRef.current?.close();
       pcRef.current?.close();
       streamRef.current?.getTracks().forEach((tr) => tr.stop());
@@ -227,7 +253,7 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
       setError(null);
       setStatus("off");
     },
-    [setMicEnabled],
+    [setMicEnabled, stopSpeaking],
   );
 
   async function onRealtimeEvent(raw: string) {
@@ -325,7 +351,10 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
         return;
       }
       streamRef.current = stream;
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      stream.getTracks().forEach((track) => {
+        track.enabled = micEnabledRef.current;
+        pc.addTrack(track, stream);
+      });
     } catch {
       if (pcRef.current !== pc) return;
       setError("mic");
@@ -339,7 +368,7 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
     dc.onopen = () => {
       if (sessionRun.current !== run) return;
       if (greet) send({ type: "response.create" });
-      else setStatus(streamRef.current ? "listening" : "waiting");
+      else setStatus(streamRef.current && micEnabledRef.current ? "listening" : "waiting");
     };
 
     const offer = await pc.createOffer();
@@ -361,6 +390,7 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
   const start = useCallback(
     (context: JoyContext, greet = true) => {
       const run = ++sessionRun.current;
+      stopSpeaking();
       setMicEnabled(true);
       setError(null);
       setUserLine("");
@@ -387,17 +417,14 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
         listenOnce();
       }
     },
-    [mode, speak, stop, locale, listenOnce, setMicEnabled],
+    [mode, speak, stop, locale, listenOnce, setMicEnabled, stopSpeaking],
   );
 
   const handleText = useCallback(
     async (text: string, source: "voice" | "text" = "text") => {
       const clean = text.trim();
       if (!clean) return;
-      if (!activeRef.current) {
-        textOnlyRef.current = true;
-        setTextOnly(true);
-      }
+      if (source === "text") write();
       setUserLine(clean);
       appendMessage(source, clean);
       if (mode === "realtime" && dcRef.current) {
@@ -407,7 +434,10 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
         return;
       }
       activeRef.current = true;
-      recognitionRef.current?.abort();
+      const recognition = recognitionRef.current;
+      recognitionRef.current = null;
+      recognition?.abort();
+      stopSpeaking();
       setStatus("thinking");
       const run = sessionRun.current;
       const reply = await handlersRef.current.respond(clean);
@@ -415,7 +445,7 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
       if (reply) speak(reply);
       else setStatus("waiting");
     },
-    [mode, speak, appendMessage],
+    [mode, speak, appendMessage, stopSpeaking, write],
   );
   handleTextRef.current = handleText;
 
@@ -463,6 +493,7 @@ export function useJoyVoice(locale: Locale, handlers: JoyHandlers) {
     micOn,
     canListen,
     start,
+    write,
     stop,
     sendText: handleText,
     listen,
